@@ -1,0 +1,43 @@
+# CullAndEdit backend — pinned-ish, install into a venv.
+#
+# NOTE ON PYTHON VERSION: heavy ML wheels (onnxruntime, torch, opencv) do not yet
+# publish wheels for every Python 3.14 build. The codebase is written to degrade
+# gracefully when an optional dependency is missing so the service still boots and
+# the pipeline logic remains testable on CPU. For full inference, use Python 3.11.
+
+# --- Web service (required) ---
+fastapi>=0.110
+uvicorn[standard]>=0.29
+pydantic>=2.6
+
+# --- Imaging / numerics (required for pipeline) ---
+numpy>=1.26
+Pillow>=10.2
+
+# --- Optional but expected in production ---
+onnxruntime>=1.17            # GPU builds: onnxruntime-gpu / onnxruntime-directml
+opencv-python-headless>=4.9  # detectors, frequency separation
+scikit-image>=0.22           # skin-tone / color ops
+imagehash>=4.3               # perceptual hashing for burst grouping
+
+# --- Training only (Module 3) ---
+torch>=2.2                   # ConvNeXt-Tiny backbone + heads
+torchvision>=0.17
+onnx>=1.15
+
+# --- Model-backed detectors (Module 2 / 4 / 5), optional at runtime ---
+insightface>=0.7             # face analysis, embeddings
+# YuNet ships as an ONNX/caffe model loaded via opencv; no extra pip dep.
+
+# --- Dev / test ---
+pytest>=8.0
+cryptography>=42.0    # AES-256-GCM asset vault (app/security/vault.py)
+
+# --- Optional heavy models for the crop/analysis pipeline (installed 2026-07-15) ---
+# Each is slow (RT-DETR ~1s/img, SAM2 seconds/img); wire selectively, not all per-image.
+ultralytics>=8.4        # RT-DETR person detection (+ YOLO)
+open_clip_torch>=3.0    # CLIP / SigLIP scene classification
+rtmlib>=0.0.13          # RTMPose body keypoints (onnxruntime-based)
+insightface>=0.7        # RetinaFace + face embeddings
+transformers>=4.44      # BiRefNet saliency (trust_remote_code)
+# SAM2: pip install git+https://github.com/facebookresearch/sam2.git  (weights separate)

@@ -1,0 +1,191 @@
+/* NOTE: this file used to hardcode #e6b84a in seven places instead of var(--gold).
+   That is why the whole header stayed gold while the rest of the app re-themed — the
+   Spectrum rollout re-points the --gold token, so anything written as a raw hex is
+   invisible to it. Use tokens here, never literal brand colors. */
+
+.right { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-left: auto; }
+.acctWrap { position: relative; }
+
+.chip {
+  display: flex; align-items: center; gap: 7px;
+  background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 20px;
+  padding: 7px 14px; color: var(--accent); font-size: 13px; cursor: pointer;
+  transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+}
+.chip:hover {
+  border-color: color-mix(in oklab, var(--accent) 45%, transparent);
+  box-shadow: 0 0 16px -6px var(--accent);
+}
+/* The popover's meter, shrunk to a gauge in the chip. */
+.chipMeter {
+  position: relative; width: 22px; height: 4px; border-radius: 2px;
+  background: var(--bg-sunken); overflow: hidden; flex-shrink: 0;
+}
+.chip:hover .meterFill { opacity: 1; }
+
+.iconBtn {
+  position: relative; background: var(--bg-elevated); border: 1px solid var(--border);
+  border-radius: 10px; width: 38px; height: 34px; color: var(--text-muted);
+  font-size: 15px; cursor: pointer;
+}
+.iconBtn:hover { border-color: var(--border-strong); color: var(--text); }
+.notifDot {
+  position: absolute; top: -6px; right: -6px;
+  background: var(--accent); color: var(--on-accent);
+  font-size: 11px; font-weight: 700; min-width: 18px; height: 18px; border-radius: 9px;
+  display: flex; align-items: center; justify-content: center; padding: 0 4px;
+}
+
+.avatar {
+  width: 36px; height: 36px; border-radius: 50%;
+  border: 1.5px solid color-mix(in oklab, var(--accent) 70%, transparent);
+  background: var(--accent-soft); color: var(--text); font-weight: 600; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+}
+
+.dropdown {
+  position: absolute; top: calc(100% + 10px); right: 0;
+  background: var(--bg-panel); border: 1px solid var(--border); border-radius: 14px;
+  padding: 16px; box-shadow: 0 20px 50px rgba(0,0,0,0.6); z-index: 200;
+  overflow: hidden;
+}
+/* The prism edge — ties the popover to the nav it drops from. */
+.dropdown::before {
+  content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1px;
+  background: var(--spectrum); opacity: 0.9;
+}
+.ddKicker {
+  color: var(--accent); font-size: 11px; font-weight: 700;
+  letter-spacing: 1.5px; margin-bottom: 8px;
+}
+.ddEmail { color: var(--text-muted); font-size: 13px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+
+.planBox { padding: 14px 0; border-bottom: 1px solid var(--border); }
+.planRow { display: flex; justify-content: space-between; padding: 7px 0; color: var(--text-muted); font-size: 14px; }
+.planVal { color: var(--text); font-weight: 600; }
+.gold { color: var(--accent); }
+
+.ddItem {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  background: none; border: none; color: var(--text-muted); font-size: 14px;
+  padding: 10px 6px; cursor: pointer; text-align: left; border-radius: 8px;
+}
+.ddItem:hover { background: var(--bg-hover); color: var(--text); }
+
+.logout {
+  width: 100%; margin-top: 14px; background: rgba(208, 101, 90, 0.12);
+  border: 1px solid rgba(208, 101, 90, 0.35);
+  color: var(--rejected); border-radius: 10px; padding: 12px;
+  font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.logout:hover { background: rgba(208, 101, 90, 0.2); }
+
+/* ── performance popover ──────────────────────────────────────────────────────
+   Redesigned away from the icon+prose card list (leaf / lightning-bolt / chevron
+   over a paragraph) — that is the industry-standard shape for this control and read
+   as a straight lift of a competitor's panel.
+
+   This is an INSTRUMENT instead: each tier is a load meter that reveals the app's
+   spectrum from the red end up as it claims more of the machine. Low lights a sliver,
+   High lights the whole prism. The bar is the point — you SEE the cost difference
+   rather than reading two numbers — and it is the theme's own language, not anyone
+   else's. No emoji anywhere; the meter carries the meaning. */
+.perfHead {
+  display: flex; align-items: baseline; justify-content: space-between;
+  margin-bottom: 12px;
+}
+.perfCpu {
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.1em;
+  color: var(--text-faint); text-transform: uppercase;
+}
+
+.perfTier {
+  position: relative; display: block; width: 100%; text-align: left;
+  background: none; border: 1px solid transparent; border-radius: 10px;
+  padding: 10px 12px 11px 14px; cursor: pointer; margin-top: 2px;
+  transition: background 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+.perfTier:hover { background: var(--bg-hover); }
+.perfOn {
+  border-color: color-mix(in oklab, var(--accent) 38%, transparent);
+  background: var(--accent-soft);
+}
+/* A beam down the edge marks the live tier — same gesture as the active nav tab. */
+.perfOn::before {
+  content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 2px;
+  border-radius: 2px; background: var(--accent);
+  box-shadow: 0 0 8px 0 var(--accent);
+}
+
+.perfTop { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.perfName {
+  color: var(--text-muted); font-weight: 700; font-size: 12px;
+  letter-spacing: 0.14em; text-transform: uppercase;
+  transition: color 0.15s var(--ease);
+}
+.perfOn .perfName { color: var(--text); }
+/* Tabular so the columns line up down the list and read as a spec sheet. */
+.perfNums {
+  color: var(--text-faint); font-size: 11.5px;
+  font-variant-numeric: tabular-nums; font-feature-settings: "tnum";
+  white-space: nowrap;
+}
+.perfOn .perfNums { color: var(--accent); }
+
+/* The meter. The track carries the FULL spectrum at low opacity (the machine you
+   have); the fill reveals the same gradient, anchored to the same track width, up to
+   this tier's share (the machine you're spending). Anchoring both to the track is why
+   Low shows the red end rather than a squashed rainbow. */
+/* display:block is load-bearing — this is a <span> inside a block button, and an inline
+   box ignores height, collapsing the bar to nothing. (The chip's copy survives only
+   because the chip is a flex container, which blockifies its children.) */
+.meter {
+  display: block;
+  position: relative; height: 5px; border-radius: 3px; margin: 8px 0 7px;
+  background: var(--bg-sunken); overflow: hidden;
+}
+.perfDesc { display: block; }
+.meterTrack {
+  position: absolute; inset: 0; background: var(--spectrum); opacity: 0.14;
+}
+.meterFill {
+  position: absolute; inset: 0; background: var(--spectrum);
+  clip-path: inset(0 calc(100% - var(--fill)) 0 0);
+  opacity: 0.55;
+  transition: clip-path 0.28s var(--ease), opacity 0.2s var(--ease);
+}
+.perfOn .meterFill, .perfTier:hover .meterFill { opacity: 1; }
+
+.perfDesc { color: var(--text-faint); font-size: 11.5px; line-height: 1.45; }
+.perfOn .perfDesc { color: var(--text-muted); }
+
+.perfFoot {
+  color: var(--text-faint); font-size: 11.5px; margin-top: 14px; padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+
+.restartBtn {
+  width: 100%; margin-top: 12px; padding: 9px 12px;
+  background: var(--bg-elevated); color: var(--text);
+  border: 1px solid var(--border-strong); border-radius: 10px;
+  font-size: 12.5px; font-weight: 600; cursor: pointer;
+  transition: background 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+.restartBtn:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--accent); }
+.restartBtn:disabled { opacity: 0.6; cursor: default; }
+.restartHint { color: var(--text-faint); font-size: 11px; margin-top: 6px; line-height: 1.4; }
+
+/* notifications */
+.notifSub { color: var(--text-muted); font-size: 12px; margin-bottom: 12px; }
+.notifEmpty { color: var(--text-muted); font-size: 13px; padding: 16px 0; }
+.notifCard { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 10px; }
+.notifTop { display: flex; align-items: center; gap: 8px; }
+.notifIcon { color: var(--ch-b); }
+.notifTitle { color: var(--text); font-weight: 700; flex: 1; }
+.notifDate { color: var(--text-faint); font-size: 12px; }
+.notifX { background: none; border: none; color: var(--text-faint); cursor: pointer; }
+.notifX:hover { color: var(--text); }
+.notifMsg { color: var(--text-muted); font-size: 13px; margin: 8px 0 12px 26px; }
+.notifDismiss { background: var(--bg-hover); border: none; color: var(--text-muted); border-radius: 8px; padding: 8px 14px; font-size: 13px; cursor: pointer; }
+.notifDismiss:hover { color: var(--text); }

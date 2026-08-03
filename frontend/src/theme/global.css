@@ -1,0 +1,190 @@
+/* ============================================================================
+   SPECTRUM — a prism/light-refraction theme for a photo tool.
+
+   The idea: RGB not as gaming neon, but as PHOTOGRAPHIC light. White light hits a
+   prism and splits; each section of the app owns one wavelength off that prism, and
+   the nav carries the full spectrum. Headings split into R/G/B channels the way a
+   fast lens fringes wide open.
+
+   How it re-themes everything for free: the app already used `--gold` for every
+   accent (138 uses across 13 files). Rather than touch all of them, `--gold` is now
+   an ALIAS of `--accent`, and `--accent` is re-pointed per section by [data-section]
+   on the app root. Every page picks up its own wavelength with no page-level edits.
+   Anything that must stay brand-gold regardless of section uses `--brand`.
+   ========================================================================= */
+
+:root {
+  /* --- base: near-black, very slightly cool, so spectral hues read clean ---- */
+  --bg: #0e0e11;
+  --bg-sunken: #0a0a0c;
+  --bg-elevated: #16161a;
+  --bg-panel: #17171c;
+  --bg-hover: #202027;
+  --border: #26262e;
+  --border-strong: #35353f;
+  --text: #f2f2f5;
+  --text-muted: #9292a0;
+  --text-faint: #61616e;
+
+  /* --- the prism: one wavelength per section ------------------------------- */
+  --hue-home: #8b5cf6;        /* violet   — shortest visible wavelength */
+  --hue-culling: #22d3ee;     /* cyan     */
+  --hue-edit: #f472d0;        /* magenta  */
+  --hue-retouch: #fb7185;     /* rose     — skin/beauty */
+  --hue-presets: #f5a524;     /* amber    */
+  --hue-history: #34d399;     /* green    */
+  /* Admin is not one of the five nav sections — it's a privileged area reached from the
+     account menu. It gets its OWN wavelength (blue, the one hue no section uses) rather
+     than inheriting whichever tab you happened to leave behind, which would have tinted
+     the licence screen an arbitrary colour. Distinct hue = you can see you're in it. */
+  --hue-admin: #4d9dff;       /* blue     */
+
+  /* Additive primaries — used literally (channel split, stat tiles). */
+  --ch-r: #ff4d5e;
+  --ch-g: #3ddc84;
+  --ch-b: #4d9dff;
+
+  /* The full prism, for rules/edges. */
+  --spectrum: linear-gradient(90deg,
+    var(--ch-r) 0%, var(--hue-presets) 18%, var(--ch-g) 38%,
+    var(--hue-culling) 58%, var(--ch-b) 78%, var(--hue-home) 92%, var(--hue-edit) 100%);
+
+  /* --- the live accent (re-pointed per section below) ---------------------- */
+  --accent: var(--hue-home);
+
+  /* Brand gold — survives section changes (logo, update banner). */
+  --brand: #e6b84a;
+
+  /* Fallback text-on-accent for anything outside a [data-section] (e.g. the auth gate).
+     Declared HERE on :root alone, never in the `:root, [data-section]` rule below: that
+     rule sits after the section rules at equal specificity, so a value there would win
+     over every per-section --on-accent and paint white-on-violet black. On :root it is
+     an ancestor, so a section's own value correctly wins by inheritance. */
+  --on-accent: #10101a;
+
+  /* Culling verdict colors — semantic, never re-themed: green/blue/red MEAN
+     keep/extra/reject and must not shift with the section hue. */
+  --selected: #4caf78;
+  --extra: #5a8fd6;
+  --rejected: #d0655a;
+
+  /* How much colored light spills around a PHOTO (Culling Review / Edit preview).
+     Full RGB everywhere was the explicit choice — but colored surround biases how
+     you perceive white balance and skin tone, so it lives on ONE dial. Set to 0 to
+     make the photo gutters neutral again without touching any other styling. */
+  --photo-glow: 0.5;
+
+  /* The editorial SPINE. Every page's content starts on the same left edge — in a
+     flush-left layout that shared edge IS the design, and pages drifting between a
+     1100/1200/full-bleed container made the type look merely big rather than set.
+     Any new page must use these two, not its own numbers. */
+  --page-max: 1240px;
+  --page-pad: clamp(24px, 4vw, 56px);
+  /* For full-bleed bars whose BORDER must span the window while their CONTENT stays on
+     the spine: padding-inline: var(--page-inset). */
+  --page-inset: max(var(--page-pad), calc((100% - var(--page-max)) / 2 + var(--page-pad)));
+
+  /* system */
+  --radius: 12px;
+  --radius-sm: 8px;
+  --radius-lg: 16px;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 8px 24px rgba(0, 0, 0, 0.4);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.45);
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  color-scheme: dark;
+}
+
+/* --- section wavelengths --------------------------------------------------
+   --on-accent is the text color for anything FILLED with the accent (primary buttons).
+   It is per-section and not a single dark value on purpose: cyan, magenta, amber and
+   green are light enough to carry near-black text, but violet is dark — near-black on
+   it lands around 4.3:1, under the 4.5:1 needed for body-size text. Violet takes white.
+   If a hue is ever re-tuned, re-check this pairing; it is a contrast decision, not a
+   style one. */
+[data-section="Home"]    { --accent: var(--hue-home);    --on-accent: #ffffff; }
+[data-section="Culling"] { --accent: var(--hue-culling); --on-accent: #06232a; }
+[data-section="Edit"]    { --accent: var(--hue-edit);    --on-accent: #2a0a22; }
+[data-section="Retouch"] { --accent: var(--hue-retouch); --on-accent: #2a0810; }
+[data-section="Presets"] { --accent: var(--hue-presets); --on-accent: #2b1a02; }
+[data-section="History"] { --accent: var(--hue-history); --on-accent: #05261a; }
+[data-section="Admin"]   { --accent: var(--hue-admin);   --on-accent: #04162b; }
+
+/* Everything DERIVED from --accent must be declared on the same element that
+   declares --accent, and nowhere higher.
+   A custom property resolves its var() references where it is DECLARED, then
+   inherits the resulting value. So `--gold: var(--accent)` sitting on :root computes
+   to :root's accent (violet) once, and inherits that frozen violet everywhere — a
+   deeper `--accent: cyan` never reaches it. That is exactly what happened: the nav
+   went cyan (it reads --accent directly) while all 138 --gold uses stayed violet.
+   Declaring the aliases HERE, on the same [data-section] element, makes each one
+   recompute against that element's own accent. Keep this rule and the section rules
+   above on the same selector target — splitting them reintroduces the bug. */
+:root,
+[data-section] {
+  --accent-dim: color-mix(in oklab, var(--accent) 62%, #000);
+  --accent-soft: color-mix(in oklab, var(--accent) 16%, transparent);
+  --accent-glow: color-mix(in oklab, var(--accent) 32%, transparent);
+  --accent-lift: color-mix(in oklab, var(--accent) 72%, #fff);
+
+  /* Every existing --gold use inherits the section's wavelength. */
+  --gold: var(--accent);
+  --gold-dim: var(--accent-dim);
+  --gold-soft: var(--accent-soft);
+}
+
+/* The hue change is a light source moving, not a repaint — ease it. */
+[data-section] { transition: --accent 0.5s var(--ease); }
+
+* { box-sizing: border-box; }
+
+html, body, #root {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    Helvetica, Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  letter-spacing: 0.01em;
+}
+
+button { font: inherit; cursor: pointer; color: inherit; }
+input { font: inherit; }
+h1, h2, h3, h4 { margin: 0; font-weight: 600; }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb {
+  background: color-mix(in oklab, var(--accent) 28%, #2c2c34);
+  border-radius: 8px; border: 2px solid var(--bg);
+}
+::-webkit-scrollbar-thumb:hover { background: color-mix(in oklab, var(--accent) 55%, #2c2c34); }
+::selection { background: var(--accent-soft); }
+
+/* --- prism utilities ------------------------------------------------------ */
+
+/* A hairline of full spectrum. Under the nav, and anywhere an edge wants light. */
+.spectrumRule {
+  height: 1px; width: 100%; border: 0; margin: 0;
+  background: var(--spectrum);
+  opacity: 0.85;
+}
+
+/* Light-leak: a soft off-axis bloom in the section's wavelength, like a flare
+   creeping in from the edge of the frame. Purely decorative, never interactive. */
+.lightLeak {
+  position: absolute; inset: 0; pointer-events: none; z-index: 0;
+  background:
+    radial-gradient(60% 46% at 22% 8%,
+      color-mix(in oklab, var(--accent) 26%, transparent), transparent 70%),
+    radial-gradient(48% 40% at 82% 4%,
+      color-mix(in oklab, var(--ch-b) 16%, transparent), transparent 72%);
+  filter: blur(12px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-section] { transition: none; }
+  * { animation: none !important; }
+}

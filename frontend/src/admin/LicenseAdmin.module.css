@@ -1,0 +1,110 @@
+/* Tokens only — no literal brand hex. This file hardcoded #e6b84a in six places, which
+   is why the licence screen stayed gold while the rest of the app re-themed: the Spectrum
+   rollout re-points the --gold/--accent tokens, and a raw hex is invisible to it.
+   Admin carries its own wavelength (blue) via [data-section="Admin"] in App.jsx. */
+
+.wrap { max-width: 1100px; margin: 0 auto; padding: 28px 32px 60px; }
+.topbar { display: flex; align-items: center; gap: 16px; }
+.back { background: none; border: none; color: var(--text-muted); font-size: 14px; cursor: pointer; }
+.back:hover { color: var(--text); }
+.titleRow { display: flex; align-items: center; gap: 10px; flex: 1; }
+.shield { color: var(--accent); font-size: 18px; }
+.title { font-size: 26px; font-weight: 700; color: var(--text); margin: 0; }
+.refresh {
+  background: var(--bg-elevated); border: 1px solid var(--border); color: var(--text-muted);
+  border-radius: 10px; padding: 9px 16px; font-size: 13px; cursor: pointer;
+}
+.refresh:hover { border-color: var(--border-strong); color: var(--text); }
+.sub { color: var(--text-muted); font-size: 14px; margin: 6px 0 26px 34px; }
+
+.issueCard {
+  position: relative; overflow: hidden;
+  background: var(--bg-panel); border: 1px solid var(--border);
+  border-radius: 16px; padding: 22px 24px;
+}
+/* Prism edge — the same gesture as the nav and the header popovers. */
+.issueCard::before {
+  content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1px;
+  background: var(--spectrum); opacity: 0.8;
+}
+.issueHead { color: var(--text); font-weight: 600; margin-bottom: 18px; }
+.issueRow { display: grid; grid-template-columns: 1fr 220px auto; gap: 16px; align-items: end; }
+.field label { display: block; font-size: 12px; color: var(--text-muted); margin-bottom: 8px; }
+.input, .select {
+  width: 100%; background: var(--bg-sunken); border: 1px solid var(--border);
+  border-radius: 10px; padding: 12px 14px; color: var(--text); font-size: 14px;
+}
+.input:focus, .select:focus {
+  outline: none; border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+/* Issuing a key is the primary action here — give it the filled accent treatment, with
+   --on-accent text so it stays legible whatever the wavelength. */
+.createBtn {
+  background: linear-gradient(180deg, var(--accent-lift), var(--accent));
+  border: none; color: var(--on-accent);
+  border-radius: 10px; padding: 12px 20px; font-size: 14px; font-weight: 700;
+  cursor: pointer; white-space: nowrap;
+  box-shadow: 0 6px 20px -8px var(--accent);
+}
+.createBtn:hover:not(:disabled) { filter: brightness(1.08); }
+.createBtn:disabled {
+  background: color-mix(in oklab, var(--accent) 18%, var(--bg-elevated));
+  color: var(--text-faint); box-shadow: none; cursor: default;
+}
+
+.listHead { display: flex; align-items: center; justify-content: space-between; margin: 34px 0 18px; }
+.listHead h2 { color: var(--text); font-size: 18px; margin: 0; }
+.searchInput {
+  width: 360px; background: var(--bg-panel); border: 1px solid var(--border);
+  border-radius: 10px; padding: 11px 14px; color: var(--text); font-size: 13px;
+}
+.searchInput:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+.group { margin-bottom: 22px; }
+.groupHead {
+  display: flex; justify-content: space-between; color: var(--accent);
+  font-size: 12px; font-weight: 700; letter-spacing: 1px; margin-bottom: 10px;
+}
+.count { color: var(--text-faint); font-weight: 500; letter-spacing: 0; }
+
+.row {
+  display: grid; grid-template-columns: 1fr 150px auto auto auto; gap: 12px; align-items: center;
+  background: var(--bg-elevated); border: 1px solid var(--border);
+  border-radius: 14px; padding: 16px 18px; margin-bottom: 12px;
+  transition: border-color 0.15s var(--ease);
+}
+.row:hover { border-color: color-mix(in oklab, var(--accent) 30%, var(--border)); }
+.rowEmail { color: var(--text); font-size: 16px; font-weight: 600; }
+.rowMeta { color: var(--text-muted); font-size: 12px; margin-top: 4px; }
+.hint { font-family: ui-monospace, Menlo, monospace; color: var(--text-muted); }
+/* Licence STATE is semantic — active/revoked/pending must not follow the section hue,
+   for the same reason the cull verdict colours don't. */
+.stActive { color: var(--selected); }
+.stRevoked { color: var(--rejected); }
+.stPending { color: #e6b84a; }
+
+.rowSelect {
+  background: var(--bg-sunken); border: 1px solid var(--border); border-radius: 8px;
+  padding: 9px 10px; color: var(--text); font-size: 13px;
+}
+.renewBtn {
+  background: var(--accent-soft); border: 1px solid color-mix(in oklab, var(--accent) 45%, transparent);
+  color: var(--accent); border-radius: 8px; padding: 9px 14px; font-size: 13px;
+  font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.renewBtn:hover:not(:disabled) { background: color-mix(in oklab, var(--accent) 24%, transparent); }
+.revokeBtn {
+  background: transparent; border: 1px solid var(--border); color: var(--text-muted);
+  border-radius: 8px; padding: 9px 14px; font-size: 13px; cursor: pointer; white-space: nowrap;
+}
+.revokeBtn:hover:not(:disabled) { color: var(--text); border-color: var(--border-strong); }
+.deleteBtn {
+  background: transparent; border: none; color: var(--rejected);
+  font-size: 13px; cursor: pointer; white-space: nowrap;
+}
+.renewBtn:disabled, .revokeBtn:disabled, .deleteBtn:disabled { opacity: 0.45; cursor: default; }
+
+.empty { color: var(--text-faint); padding: 30px 0; text-align: center; }
+.msgOk { margin-top: 14px; font-size: 13px; color: var(--selected); }
+.msgErr { margin-top: 14px; font-size: 13px; color: var(--rejected); }

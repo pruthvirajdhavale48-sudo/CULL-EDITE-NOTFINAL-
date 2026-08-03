@@ -1,0 +1,242 @@
+.wrap { display: flex; flex-direction: column; height: 100%; }
+.bar { display: flex; align-items: center; gap: 10px; padding: 12px 24px; border-bottom: 1px solid var(--border); }
+.body { flex: 1; display: grid; grid-template-columns: 1fr 380px; min-height: 0; }
+
+/* left: catalog tree */
+.left { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
+.leftHead { display: flex; align-items: center; justify-content: space-between; padding: 16px 22px 10px; }
+.leftTitle { font-size: 18px; font-weight: 700; }
+.leftTitle a { color: var(--gold); font-size: 12px; font-weight: 500; margin-left: 10px; cursor: pointer; }
+.refresh { color: var(--gold); font-size: 12.5px; background: none; border: none; display: inline-flex; gap: 5px; align-items: center; }
+.searchRow { padding: 0 22px 12px; }
+.search { width: 100%; background: var(--bg-sunken); border: 1px solid var(--border); color: var(--text); padding: 10px 12px; border-radius: 10px; }
+.search:focus { outline: none; border-color: var(--gold-dim); }
+.selectAll { display: flex; align-items: center; justify-content: space-between; padding: 8px 22px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--bg-elevated); }
+.selAllLeft { display: flex; align-items: center; gap: 14px; font-size: 13px; color: var(--text-muted); }
+.selAllTick { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+
+.tree { flex: 1; overflow-y: auto; padding: 8px 12px 24px; }
+.node { }
+.row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+.row:hover { background: var(--bg-elevated); }
+.caret { width: 18px; height: 18px; display: grid; place-items: center; color: var(--text-faint); flex-shrink: 0; transition: transform 0.15s var(--ease); }
+.caretOpen { transform: rotate(90deg); }
+.caretSpace { width: 18px; flex-shrink: 0; }
+.name { flex: 1; font-size: 13.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.count { font-size: 12px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+
+/* The Select-All row's total was too dim to read — give it real contrast. */
+.totalCount {
+  font-size: 12.5px; color: var(--text-muted); font-variant-numeric: tabular-nums;
+  font-weight: 600; white-space: nowrap;
+}
+
+/* Filters (star rating / label / flag / camera) — sits beside Select All. */
+.selAllRight { display: flex; align-items: center; gap: 12px; }
+.filterBtn {
+  display: inline-flex; align-items: center; gap: 5px;
+  background: var(--bg); border: 1px solid var(--border-strong); color: var(--text-muted);
+  font-size: 12px; padding: 5px 11px; border-radius: 8px; cursor: pointer;
+  transition: all 0.15s var(--ease);
+}
+.filterBtn:hover { color: var(--text); border-color: var(--gold-dim); }
+.filterBtnOn { color: var(--gold); border-color: var(--gold-dim); background: var(--gold-soft); }
+
+.filterChips {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  padding: 8px 22px; border-bottom: 1px solid var(--border); background: var(--bg-elevated);
+}
+.chip {
+  font-size: 11.5px; color: var(--gold); background: var(--gold-soft);
+  border: 1px solid var(--gold-dim); border-radius: 20px; padding: 3px 10px;
+}
+.chipClear { background: none; border: none; color: var(--text-muted); font-size: 11.5px; cursor: pointer; }
+.chipClear:hover { color: var(--text); }
+.refresh:disabled { opacity: 0.5; cursor: default; }
+.folderIco { color: var(--gold-dim); flex-shrink: 0; }
+
+/* inline-flex + line-height:1 so the ✓ glyph optically centres (grid alone left it
+   sitting low and clipped against the 17px box). */
+.check {
+  width: 18px; height: 18px; border-radius: 5px; flex-shrink: 0;
+  border: 1.5px solid var(--border-strong); background: var(--bg-sunken);
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; line-height: 1; font-weight: 700;
+}
+.checkOn { background: var(--gold); border-color: var(--gold); color: #181818; }
+.checkPartial { background: var(--gold-soft); border-color: var(--gold-dim); }
+
+.empty { display: grid; place-items: center; height: 60%; color: var(--text-faint); font-size: 14px; text-align: center; }
+
+/* right: edit preferences */
+.right { background: var(--bg-elevated); overflow-y: auto; padding: 20px 22px; }
+.rTitle { font-size: 16px; font-weight: 700; margin-bottom: 20px; }
+.field { margin-bottom: 22px; }
+.fieldLabel { font-size: 12px; color: var(--text-muted); margin-bottom: 9px; }
+
+.profileCard { display: flex; align-items: center; gap: 12px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
+.profileSwatch { width: 42px; height: 42px; border-radius: 10px; background: linear-gradient(135deg, #f3b7a6, #e58f77); display: grid; place-items: center; color: #3a1a12; flex-shrink: 0; }
+.profileMeta { flex: 1; min-width: 0; }
+.profileName { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+.rawBadge { font-size: 9px; font-weight: 800; letter-spacing: 0.04em; padding: 2px 6px; border-radius: 4px; background: var(--gold-soft); color: var(--gold); border: 1px solid var(--gold-dim); }
+.profileSub { font-size: 11.5px; color: var(--selected); margin-top: 3px; display: flex; align-items: center; gap: 4px; }
+.profileSubMuted { color: var(--text-faint); }
+.customize { width: 100%; margin-top: 10px; background: var(--bg-panel); border: 1px solid var(--border); color: var(--text); padding: 9px; border-radius: 10px; font-size: 12.5px; }
+.customize:hover { border-color: var(--border-strong); }
+.createLink { color: var(--gold); font-size: 12.5px; margin-top: 10px; display: inline-block; cursor: pointer; }
+
+.selectWrap { position: relative; }
+.select { width: 100%; appearance: none; background: var(--bg-sunken); border: 1px solid var(--border); color: var(--text); padding: 11px 36px 11px 13px; border-radius: 10px; font-size: 13.5px; }
+.select:focus { outline: none; border-color: var(--gold-dim); }
+.chev { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--text-muted); pointer-events: none; }
+.profileHint { font-size: 11.5px; color: var(--text-faint); margin-top: 8px; }
+.profileHintOk { font-size: 11.5px; color: var(--selected); margin-top: 8px; }
+
+.toggleRow { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.toggleLabel { font-size: 13.5px; display: flex; align-items: center; gap: 6px; }
+
+/* Whether the installed model actually LEARNED this aspect, and from how many photos.
+   Without it a toggle looks identical whether the model knows anything or not. */
+.trainTag {
+  display: block;
+  margin-top: 5px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-faint);
+  letter-spacing: 0.01em;
+}
+.trainOn  { color: color-mix(in srgb, var(--accent) 78%, var(--text)); }
+.trainOff { color: var(--warn, #d98a3a); }
+
+.infoDot { width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--text-faint); color: var(--text-faint); font-size: 9px; display: grid; place-items: center; }
+.reqModel { font-size: 10px; color: var(--text-faint); margin-left: 8px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px; }
+.reqModelOk { font-size: 10px; color: var(--selected); margin-left: 8px; padding: 2px 6px; border: 1px solid rgba(76,175,120,0.4); border-radius: 6px; }
+.twoSelect { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+
+.help { margin-top: 30px; border-top: 1px solid var(--border); padding-top: 20px; }
+.helpTitle { font-weight: 700; font-size: 14px; margin-bottom: 8px; }
+.helpText { font-size: 12.5px; color: var(--text-muted); line-height: 1.5; margin-bottom: 14px; }
+
+/* footer action */
+.footer { display: flex; align-items: center; justify-content: space-between; padding: 14px 24px; border-top: 1px solid var(--border); background: var(--bg-elevated); }
+.footInfo { font-size: 13px; color: var(--text-muted); }
+.footInfo b { color: var(--gold); }
+
+/* Starts BELOW the 62px app header so the top nav stays visible and clickable while an
+   edit runs — switch to Culling, or open another catalog, without dismissing this. */
+.overlay { position: fixed; inset: 62px 0 0 0; background: rgba(0,0,0,0.6); backdrop-filter: blur(3px); display: grid; place-items: center; z-index: 60; }
+.progHeadBtns { display: flex; align-items: center; gap: 8px; }
+.progCard { background: var(--bg-elevated); border: 1px solid var(--border-strong); border-radius: 16px; padding: 26px 32px; width: 420px; box-shadow: var(--shadow); }
+.progTitle { font-weight: 700; margin-bottom: 14px; }
+.progBar { height: 6px; background: var(--bg-sunken); border-radius: 6px; overflow: hidden; margin-bottom: 8px; }
+.progFill { height: 100%; background: linear-gradient(90deg, var(--gold-dim), var(--gold)); transition: width 0.3s var(--ease); }
+.progMsg { font-size: 12.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+
+/* Editing progress — matches the culling run modal (gradient glow ring + linear bar). Uses the
+   Edit section's own --accent so it reads in this wavelength, the way culling reads in cyan. */
+.editProg {
+  display: flex; flex-direction: column; align-items: center; text-align: center; gap: 14px;
+  padding: 4px 4px 2px;
+}
+.editRing { position: relative; width: 118px; height: 118px; }
+.editRingSpin { animation: editSpin 1.05s linear infinite; }
+@keyframes editSpin { to { transform: rotate(360deg); } }
+.editRingSvg { width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.editRingBg { fill: none; stroke: var(--bg-sunken); stroke-width: 5; }
+.editRingFg {
+  fill: none; stroke: url(#editGrad); stroke-width: 5; stroke-linecap: round;
+  filter:
+    drop-shadow(0 0 3px color-mix(in oklab, var(--accent) 50%, transparent))
+    drop-shadow(0 0 8px color-mix(in oklab, var(--accent) 24%, transparent));
+  transition: stroke-dashoffset 0.5s var(--ease);
+}
+.editRingPct {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  font-size: 27px; font-weight: 800; color: var(--text);
+  font-variant-numeric: tabular-nums; letter-spacing: -0.02em;
+}
+.editRingDot {
+  width: 13px; height: 13px; border-radius: 50%; background: var(--accent);
+  box-shadow: 0 0 10px color-mix(in oklab, var(--accent) 70%, transparent);
+  animation: editPulse 1.05s ease-in-out infinite;
+}
+@keyframes editPulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.75); }
+  50%      { opacity: 1;    transform: scale(1.15); }
+}
+.editTitle { font-size: 17px; font-weight: 700; color: var(--text); letter-spacing: -0.01em; }
+.editBar {
+  width: 100%; height: 5px; border-radius: 99px; overflow: hidden; background: var(--bg-sunken);
+}
+.editBarFill {
+  height: 100%; border-radius: 99px; width: 0;
+  background: linear-gradient(90deg, var(--accent), color-mix(in oklab, var(--accent) 55%, #fff));
+  box-shadow: 0 0 8px color-mix(in oklab, var(--accent) 60%, transparent);
+  transition: width 0.5s var(--ease);
+}
+.editBarIndet { width: 34%; transition: none; animation: editIndet 1.25s ease-in-out infinite; }
+@keyframes editIndet { 0% { margin-left: -34%; } 100% { margin-left: 100%; } }
+.editHint { font-size: 11.5px; color: var(--text-faint); }
+.doneSummary { font-size: 13.5px; color: var(--text); margin-top: 4px; }
+.doneErrors { font-size: 12px; color: var(--rejected); margin-top: 12px; max-height: 140px; overflow-y: auto; }
+.doneErrors ul { margin: 6px 0 0; padding-left: 18px; }
+.doneErrors li { margin-bottom: 4px; word-break: break-all; }
+.lrNote { font-size: 12.5px; color: var(--gold); background: var(--gold-soft); border: 1px solid var(--gold-dim); border-radius: 10px; padding: 11px 13px; margin-top: 14px; line-height: 1.5; }
+.lrNote b { color: var(--gold); }
+.doneActions { display: flex; gap: 10px; margin-top: 16px; }
+.doneActions button { flex: 1; }
+
+/* "filtered from N" — makes clear the Edit count is the FILTERED total, not the folder total */
+.footFiltered {
+  margin-left: 9px; font-size: 11px; color: var(--gold);
+  background: var(--gold-soft); border: 1px solid var(--gold-dim);
+  border-radius: 20px; padding: 2px 9px;
+}
+
+/* Minimize an edit to the corner dock and keep working */
+.progHead { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 14px; }
+.minBtn {
+  background: var(--bg); border: 1px solid var(--border-strong); color: var(--text-muted);
+  font-size: 12px; padding: 6px 12px; border-radius: 8px; cursor: pointer; white-space: nowrap;
+}
+.minBtn:hover { color: var(--gold); border-color: var(--gold-dim); }
+.eta { color: var(--gold); font-weight: 700; }
+
+/* Warmth taste slider under AI White Balance. */
+.subPanel {
+  margin: 10px 0 2px; padding: 12px 13px 8px;
+  background: var(--bg-sunken); border: 1px solid var(--border); border-radius: 10px;
+}
+.sliderRow { margin-bottom: 4px; }
+.sliderRow label {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 12.5px; color: var(--text-muted); margin-bottom: 7px;
+}
+.sliderVal { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 600; }
+.sliderRow input[type="range"] {
+  width: 100%; appearance: none; height: 3px; border-radius: 2px;
+  background: linear-gradient(90deg, #6fa8dc 0%, var(--border) 50%, #e0a760 100%); outline: none;
+}
+.sliderRow input[type="range"].tintTrack {
+  background: linear-gradient(90deg, #5fbf6a 0%, var(--border) 50%, #d06fd0 100%);
+}
+.sliderRow input[type="range"]::-webkit-slider-thumb {
+  appearance: none; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--gold, #c9a24a); cursor: pointer; border: 2px solid var(--bg-sunken);
+}
+.sliderHint { font-size: 11px; color: var(--text-faint); margin-top: 7px; line-height: 1.45; }
+
+/* Indoor / Outdoor / Both scene selector in the WB panel. */
+.segRow { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; gap: 10px; }
+.segLabel { font-size: 12.5px; color: var(--text-muted); }
+.seg { display: inline-flex; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 2px; }
+.segBtn {
+  background: none; border: none; cursor: pointer;
+  color: var(--text-muted); font-size: 12px; padding: 5px 11px; border-radius: 6px;
+  transition: all 0.14s var(--ease);
+}
+.segBtn:hover { color: var(--text); }
+.segOn { background: var(--gold-soft); color: var(--gold); }
+
+/* Push "Edit another catalog" to the right end of the top bar. */
+.anotherBtn { margin-left: auto; font-size: 12.5px !important; padding: 6px 12px !important; }

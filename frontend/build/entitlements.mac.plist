@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Hardened-runtime entitlements. This file is what turns "anti-debug / anti-injection"
+  from bypassable homegrown code into KERNEL-ENFORCED protection on a signed+notarized
+  build. Enable with hardenedRuntime:true in electron-builder (see package.json notes).
+
+  What each line buys you, and the ONE dangerous tradeoff:
+
+    allow-jit / allow-unsigned-executable-memory
+        Electron/V8 JIT needs these. Required — the app won't launch on hardened runtime
+        without them.
+
+    NO get-task-allow entitlement (its absence is the point)
+        Without it, on a signed non-development build the kernel REFUSES debugger attach
+        (lldb/gdb) and task_for_pid from another process. This is the real anti-debug
+        (spec #10) — you don't write ptrace code, the OS enforces it.
+
+    disable-library-validation is DELIBERATELY ABSENT / false
+        This is the critical one. Library validation = the kernel only loads dylibs/.node
+        modules signed by the SAME team id. That is what blocks Frida, dylib injection,
+        and DYLD_INSERT_LIBRARIES (spec #10/#11) — the OS refuses the foreign code.
+        If you flip disable-library-validation to true (many Electron apps do, to load
+        unsigned native modules) you THROW AWAY that entire protection. So: keep it off,
+        and sign every .node native module + the Python binary with your team id. If a
+        native dep won't load, sign it — do NOT disable validation.
+
+    disable-executable-page-protection ABSENT
+        Keep W^X. Its absence means an attacker can't make your code pages writable to
+        patch them in memory (spec #11).
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <true/>
+
+  <!-- Everything below is FALSE on purpose. Each `true` here would hand an attacker a
+       capability. Do not "fix a launch problem" by flipping one — sign the dependency. -->
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <false/>
+  <key>com.apple.security.cs.allow-dyld-environment-variables</key>
+  <false/>
+  <key>com.apple.security.cs.disable-executable-page-protection</key>
+  <false/>
+  <key>com.apple.security.get-task-allow</key>
+  <false/>
+
+  <!-- App needs to read the user's photo folders the user chose. No broader disk scope. -->
+  <key>com.apple.security.files.user-selected.read-write</key>
+  <true/>
+</dict>
+</plist>

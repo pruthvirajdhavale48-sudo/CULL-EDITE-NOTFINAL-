@@ -1,0 +1,55 @@
+.wrap { position: relative; }
+
+.trigger {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  width: 100%; text-align: left;
+  background: var(--bg-sunken); color: var(--text);
+  border: 1px solid var(--border-strong); border-radius: 9px;
+  padding: 10px 12px; font-size: 13.5px; font-weight: 600; cursor: pointer;
+  transition: border-color 0.14s var(--ease), box-shadow 0.14s var(--ease);
+}
+.trigger:hover { border-color: color-mix(in oklab, var(--accent) 50%, var(--border-strong)); }
+.open, .trigger:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+/* Nothing chosen yet — reads as a prompt, not a value. */
+.placeholder .value { color: var(--text-faint); font-weight: 500; }
+/* Tried to continue without choosing. */
+.invalid { border-color: var(--rejected); box-shadow: 0 0 0 3px rgba(208, 101, 90, 0.18); }
+
+.value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* IconChevron's path (M6 9l6 6 6-6) already points DOWN — no base rotation. It only
+   flips to point up when the menu is open. */
+.chev { display: grid; place-items: center; color: var(--text-muted); flex-shrink: 0;
+  transition: transform 0.16s var(--ease), color 0.16s var(--ease); }
+.chevOpen { transform: rotate(180deg); color: var(--accent); }
+
+.menu {
+  position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 300;
+  max-height: 288px; overflow-y: auto; overscroll-behavior: contain;
+  background: var(--bg-panel); border: 1px solid var(--border-strong);
+  border-radius: 11px; padding: 5px;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.6);
+}
+/* The prism edge — same gesture as the nav and the header popovers. */
+.menu::before {
+  content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1px;
+  background: var(--spectrum); opacity: 0.75; border-radius: 11px 11px 0 0;
+}
+
+.opt {
+  display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left;
+  background: none; border: none; border-radius: 7px;
+  padding: 8px 10px; cursor: pointer;
+}
+/* Hover and keyboard share ONE highlight — two competing cursors is how a menu
+   starts lying about what Enter will do. */
+.optActive { background: var(--bg-hover); }
+.optOn .optLabel { color: var(--accent); }
+.optOn.optActive { background: var(--accent-soft); }
+
+.optLabel { font-size: 13px; font-weight: 600; color: var(--text); }
+.optHint { font-size: 11px; line-height: 1.4; color: var(--text-faint); }
+.optActive .optHint { color: var(--text-muted); }

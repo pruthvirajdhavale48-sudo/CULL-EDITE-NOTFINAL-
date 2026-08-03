@@ -1,0 +1,166 @@
+.overlay {
+  position: fixed; inset: 0; z-index: 120;
+  background: rgba(0, 0, 0, 0.58); backdrop-filter: blur(3px);
+  display: grid; place-items: center; padding: 24px;
+}
+/* Sized so every rule fits — the panel never scrolls. */
+.panel {
+  width: min(880px, 100%);
+  display: flex; flex-direction: column;
+  background: var(--bg-elevated); border: 1px solid var(--border-strong);
+  border-radius: 16px; box-shadow: 0 26px 70px rgba(0, 0, 0, 0.55);
+}
+
+.head {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  padding: 18px 22px 14px; border-bottom: 1px solid var(--border);
+}
+.title { font-size: 17px; font-weight: 700; }
+.sub { font-size: 12.5px; color: var(--text-muted); margin-top: 3px; }
+.ready { color: var(--gold); font-weight: 700; }
+.x {
+  background: none; border: none; color: var(--text-muted); cursor: pointer;
+  padding: 4px 6px; border-radius: 6px; font-size: 14px;
+}
+.x:hover { color: var(--text); background: var(--bg); }
+
+/* two columns — everything visible at once */
+.body { display: grid; grid-template-columns: 1fr 1fr; gap: 0 26px; padding: 4px 22px 10px; }
+.col { display: flex; flex-direction: column; }
+
+/* one detection rule */
+.row { padding: 14px 0; border-bottom: 1px solid var(--border); }
+.col:last-child .row:last-child, .col:first-child .row:last-child { border-bottom: none; }
+.rowOff { opacity: 0.5; }
+.rowHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.rowTitle { font-size: 13.5px; font-weight: 600; }
+.rowHint { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; line-height: 1.4; }
+
+/* switch */
+.sw {
+  flex-shrink: 0; width: 38px; height: 22px; border-radius: 13px; cursor: pointer;
+  background: var(--bg-sunken); border: 1px solid var(--border-strong);
+  position: relative; transition: background 0.16s var(--ease);
+}
+.swOn { background: var(--gold); border-color: var(--gold); }
+.knob {
+  position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+  border-radius: 50%; background: #fff; transition: transform 0.16s var(--ease);
+}
+.swOn .knob { transform: translateX(16px); }
+
+/* strictness as a percentage: 0 = barely acts, 100 = acts hardest */
+.level { margin-top: 10px; }
+.levelTop {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 10px; margin-bottom: 7px;
+}
+.levelHint { font-size: 11px; color: var(--text-muted); line-height: 1.35; }
+.pct {
+  font-size: 13px; font-weight: 700; color: var(--gold);
+  font-variant-numeric: tabular-nums; flex-shrink: 0;
+}
+/* track fills up to the chosen percent (--fill set inline) */
+.range {
+  width: 100%; appearance: none; height: 4px; border-radius: 3px;
+  cursor: pointer; outline: none;
+  background: linear-gradient(
+    to right,
+    var(--gold) 0 var(--fill, 50%),
+    var(--bg-sunken) var(--fill, 50%) 100%
+  );
+}
+.range::-webkit-slider-thumb {
+  appearance: none; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--gold); cursor: pointer; border: 2px solid var(--bg-elevated);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+
+/* keepers per group */
+.keepers { display: flex; align-items: center; gap: 5px; margin-top: 10px; }
+.keepLabel { font-size: 12px; color: var(--text-muted); margin-right: 3px; }
+.keepBtn {
+  width: 28px; height: 26px; border-radius: 7px; cursor: pointer; font-size: 12.5px; font-weight: 700;
+  background: var(--bg); border: 1px solid var(--border-strong); color: var(--text-muted);
+}
+.keepBtn:hover { color: var(--text); }
+.keepOn { background: var(--gold); border-color: var(--gold); color: #181818; }
+
+.foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 12px 22px; border-top: 1px solid var(--border); background: var(--bg);
+  border-radius: 0 0 16px 16px;
+}
+.safety { font-size: 11.5px; color: var(--text-muted); line-height: 1.5; }
+.safety b { color: var(--selected); font-weight: 700; }
+.footRight { display: flex; gap: 9px; flex-shrink: 0; }
+.reset {
+  background: none; border: none; color: var(--text-muted); font-size: 12.5px;
+  cursor: pointer; padding: 9px 10px;
+}
+.reset:hover { color: var(--text); }
+.cancel {
+  background: none; border: 1px solid var(--border-strong); color: var(--text-muted);
+  padding: 9px 16px; border-radius: 9px; font-size: 13px; cursor: pointer;
+}
+.cancel:hover { color: var(--text); }
+.apply {
+  background: var(--gold); color: #181818; border: none; font-weight: 700;
+  padding: 9px 20px; border-radius: 9px; font-size: 13.5px; cursor: pointer;
+}
+.apply:hover { filter: brightness(1.06); }
+
+@media (max-width: 720px) {
+  .body { grid-template-columns: 1fr; }
+  .foot { flex-direction: column; align-items: stretch; }
+}
+
+/* what actually happens to a burst, in plain English */
+.burst {
+  margin-top: 9px; font-size: 11px; color: var(--text-muted); line-height: 1.5;
+  padding: 7px 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+}
+.burst b { color: var(--text); font-weight: 700; }
+.rej { color: var(--rejected); }
+.sel { color: var(--selected); }
+.burstLabel {
+  margin-top: 12px; margin-bottom: 5px;
+  font-size: 12px; font-weight: 600; color: var(--text);
+}
+
+/* Shoot genre — the first question, set apart from the strictness rules below it
+   because it's a KIND, not a degree: it changes what those rules mean. */
+.genreRow {
+  display: flex; align-items: center; justify-content: space-between; gap: 20px;
+  padding: 14px 20px; margin: 0 20px 4px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in oklab, var(--accent) 32%, transparent);
+  border-radius: 12px;
+}
+.genreLabel { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.genreTitle { font-size: 13.5px; font-weight: 700; color: var(--text); }
+.genreHint { font-size: 11.5px; color: var(--text-muted); line-height: 1.4; }
+/* Just the slot — Dropdown.jsx owns the control's appearance. */
+.genreSelect { flex-shrink: 0; min-width: 200px; }
+
+/* ── exact-number cap ────────────────────────────────────────────────────────
+   Sits under the genre row and above the rules, because it overrides all of them.
+   It used to live only on the job, invisible at cull time — a stale cap then
+   reshaped a whole shoot with nothing on screen to explain why. */
+.capRow {
+  display: flex; align-items: center; justify-content: space-between; gap: 20px;
+  padding: 12px 20px; margin: 0 20px 4px;
+  border: 1px solid var(--border); border-radius: 12px;
+}
+.capToggle { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; }
+.capToggle input { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+.capTitle { font-size: 13.5px; font-weight: 700; color: var(--text); }
+.capRight { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.capInput {
+  width: 92px; padding: 6px 10px; text-align: right;
+  background: var(--bg); color: var(--text);
+  border: 1px solid var(--border); border-radius: 8px;
+  font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.capInput:focus { outline: none; border-color: var(--accent); }
+.capHint { font-size: 11.5px; color: var(--text-muted); line-height: 1.4; text-align: right; }

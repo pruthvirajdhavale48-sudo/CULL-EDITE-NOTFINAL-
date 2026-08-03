@@ -1,0 +1,113 @@
+.app { display: flex; flex-direction: column; height: 100%; background: var(--bg); }
+
+.header {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: 0 20px;
+  height: 62px;
+  /* A wash of the section's wavelength across the chrome — the light source for the
+     whole window, strongest under the active tab. */
+  background:
+    radial-gradient(120% 300% at 50% 100%, var(--accent-soft), transparent 62%),
+    rgba(14, 14, 17, 0.9);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--border);
+  -webkit-app-region: drag;
+  /* Above the edit progress overlay (z-index 60) so the top nav is ALWAYS clickable —
+     you can switch to Culling, or open another catalog, while an edit is running. It
+     used to sit below the overlay, which trapped you on the Edit screen mid-run and made
+     it look like you couldn't cull or edit two catalogs at once. */
+  position: relative;
+  z-index: 100;
+}
+.header button { -webkit-app-region: no-drag; }
+
+/* The prism itself: white light entering the app, split along the bottom edge of the
+   nav. Sits on the header's own border so it reads as an edge, not a stripe. */
+.header::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px;
+  background: var(--spectrum);
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.brand { display: flex; align-items: center; gap: 12px; }
+/* Solid, deliberately. This carried the full spectrum clipped to the text and it read as
+   a CSS trick rather than a brand — a rainbow wordmark next to a GOLD C|E monogram, sat
+   directly above the prism rule: three different things shouting in one corner. The mark
+   is the brand and the rule is the prism; the wordmark's job is just to be legible. */
+.brandName {
+  font-size: 16px; font-weight: 700; letter-spacing: 0.01em;
+  color: var(--text);
+}
+
+.nav { display: flex; gap: 4px; justify-self: center; }
+.navItem {
+  position: relative;
+  background: transparent; border: 1px solid transparent; color: var(--text-muted);
+  padding: 8px 18px; border-radius: 10px; font-size: 14px; font-weight: 500;
+  transition: all 0.15s var(--ease);
+}
+/* Each tab previews ITS OWN wavelength on hover — so the nav teaches the mapping
+   (Culling is cyan, Edit is magenta…) before you ever click. */
+.navItem[data-tab="Home"]:hover    { color: var(--hue-home); }
+.navItem[data-tab="Culling"]:hover { color: var(--hue-culling); }
+.navItem[data-tab="Edit"]:hover    { color: var(--hue-edit); }
+.navItem[data-tab="Presets"]:hover { color: var(--hue-presets); }
+.navItem[data-tab="History"]:hover { color: var(--hue-history); }
+
+.navOn, .navOn:hover {
+  color: var(--accent);
+  border-color: color-mix(in oklab, var(--accent) 45%, transparent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 18px -4px var(--accent-glow),
+              inset 0 0 12px -6px var(--accent-glow);
+}
+/* ...and the active tab drops a beam onto the spectrum rule below it. */
+.navOn::after {
+  content: ""; position: absolute; left: 20%; right: 20%; bottom: -12px; height: 2px;
+  background: var(--accent);
+  border-radius: 2px;
+  box-shadow: 0 0 10px 1px var(--accent);
+}
+
+.right { display: flex; align-items: center; gap: 12px; justify-self: end; }
+.workers {
+  display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-muted);
+  background: var(--bg-elevated); border: 1px solid var(--border);
+  padding: 7px 13px; border-radius: 10px;
+}
+.workers svg { color: var(--gold); }
+.iconBtn {
+  position: relative; width: 38px; height: 38px; border-radius: 10px;
+  display: grid; place-items: center; background: var(--bg-elevated);
+  border: 1px solid var(--border); color: var(--text-muted);
+}
+.iconBtn:hover { color: var(--text); border-color: var(--border-strong); }
+.notifDot {
+  position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; padding: 0 4px;
+  background: var(--gold); color: #181818; border-radius: 10px; font-size: 10px; font-weight: 700;
+  display: grid; place-items: center; border: 2px solid var(--bg);
+}
+.avatar {
+  width: 38px; height: 38px; border-radius: 50%; border: 1.5px solid var(--gold);
+  color: var(--gold); display: grid; place-items: center; font-weight: 700; font-size: 14px;
+  background: var(--gold-soft);
+}
+
+.content { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: var(--taskbar-space, 0); }
+
+/* Pushed-update banner */
+.updateBar {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  background: linear-gradient(90deg, #241f10, #1c1c1c);
+  border-bottom: 1px solid #3a3220; color: #e8e0c8;
+  padding: 10px 20px; font-size: 13px;
+}
+.updateActions { display: flex; align-items: center; gap: 10px; }
+/* Deliberately --brand, not --accent: the update banner must look identical on every
+   section, so it is the one chrome element that does NOT take the section's wavelength. */
+.updateBtn { background: var(--brand); color: #1a1a1a; border: none; border-radius: 8px; padding: 7px 16px; font-weight: 700; font-size: 13px; cursor: pointer; }
+.updateX { background: none; border: none; color: #8a8a8a; cursor: pointer; font-size: 14px; }
+.updateX:hover { color: #ccc; }

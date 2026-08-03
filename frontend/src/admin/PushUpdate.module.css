@@ -1,0 +1,156 @@
+/* Tokens only — no literal brand hex. This file hardcoded #e6b84a in four places, which
+   is why the push-update screen stayed gold while the rest of the app re-themed.
+   Admin carries its own wavelength (blue) via [data-section="Admin"] in App.jsx. */
+
+.wrap { max-width: 780px; margin: 0 auto; padding: 30px 32px 60px; color: var(--text); }
+.back { background: none; border: none; color: var(--text-muted); font-size: 14px; cursor: pointer; }
+.back:hover { color: var(--text); }
+.title { font-size: 26px; font-weight: 700; margin: 12px 0 4px; }
+.sub { color: var(--text-muted); font-size: 14px; margin: 0 0 22px; }
+
+.tabs { display: flex; gap: 8px; margin-bottom: 22px; }
+.tab, .tabOn {
+  background: var(--bg-panel); border: 1px solid var(--border); color: var(--text-muted);
+  border-radius: 10px; padding: 10px 16px; font-size: 14px; cursor: pointer;
+  transition: all 0.15s var(--ease);
+}
+.tab:hover { border-color: var(--border-strong); color: var(--text); }
+.tabOn {
+  background: var(--accent-soft);
+  border-color: color-mix(in oklab, var(--accent) 45%, transparent);
+  color: var(--accent);
+  box-shadow: 0 0 16px -6px var(--accent-glow);
+}
+
+.panel {
+  position: relative; overflow: hidden;
+  background: var(--bg-panel); border: 1px solid var(--border);
+  border-radius: 16px; padding: 22px 24px;
+}
+.panel::before {
+  content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1px;
+  background: var(--spectrum); opacity: 0.8;
+}
+.hint { color: var(--text-muted); font-size: 13px; margin: 0 0 16px; }
+.label { display: block; font-size: 12px; color: var(--text-muted); margin: 12px 0 6px; }
+
+/* Models in use — collapsible zoo status. */
+.zoo {
+  margin: 0 0 16px; border: 1px solid var(--border); border-radius: 10px;
+  background: #ffffff08; overflow: hidden;
+}
+.zooHead {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 11px 14px; cursor: pointer; font-size: 13px; list-style: none;
+}
+.zooHead::-webkit-details-marker { display: none; }
+.zooCount { font-size: 12px; color: var(--text-muted); }
+.zooBody { padding: 4px 14px 12px; }
+.zooGroup { margin-top: 10px; }
+.zooGroupTitle {
+  font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em;
+  color: var(--text-faint); margin-bottom: 4px;
+}
+.zooRow {
+  display: grid; grid-template-columns: 10px auto 1fr auto; align-items: center;
+  gap: 8px; padding: 3px 0; font-size: 12.5px;
+}
+.zooDot { width: 8px; height: 8px; border-radius: 50%; }
+.dot_active { background: #35c26b; }
+.dot_idle { background: #d9a53a; }
+.dot_fallback { background: #6a6a6a; }
+.zooName { color: var(--text); font-weight: 600; }
+.zooPurpose {
+  color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.zooState { font-size: 11px; white-space: nowrap; }
+.st_active { color: #35c26b; }
+.st_idle { color: #d9a53a; }
+.st_fallback { color: var(--text-faint); }
+.zooFoot {
+  margin-top: 12px; font-size: 11px; line-height: 1.5; color: var(--text-faint);
+  border-top: 1px solid var(--border); padding-top: 10px;
+}
+.input {
+  width: 100%; background: var(--bg-sunken); border: 1px solid var(--border);
+  border-radius: 10px; padding: 12px 14px; color: var(--text); font-size: 14px;
+  resize: vertical; font-family: inherit;
+}
+.input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+/* Named .gold for historical reasons — it is the primary action, and now carries the
+   section accent with --on-accent text so it stays legible on any wavelength. */
+.gold {
+  margin-top: 16px;
+  background: linear-gradient(180deg, var(--accent-lift), var(--accent));
+  color: var(--on-accent); border: none; border-radius: 10px;
+  padding: 12px 22px; font-size: 14px; font-weight: 700; cursor: pointer;
+  box-shadow: 0 6px 20px -8px var(--accent);
+}
+.gold:hover:not(:disabled) { filter: brightness(1.08); }
+.gold:disabled {
+  background: color-mix(in oklab, var(--accent) 18%, var(--bg-elevated));
+  color: var(--text-faint); box-shadow: none; cursor: default;
+}
+.ghost {
+  background: transparent; border: 1px solid var(--border-strong); color: var(--text-muted);
+  border-radius: 8px; padding: 10px 16px; font-size: 13px; cursor: pointer;
+}
+.ghost:hover { color: var(--text); }
+
+.fileRow { display: flex; align-items: center; gap: 12px; }
+.fileName { color: var(--text-muted); font-size: 13px; }
+.bar { height: 6px; background: var(--bg-sunken); border-radius: 3px; margin-top: 14px; overflow: hidden; }
+.barFill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-lift)); }
+
+.ok { margin-top: 14px; color: var(--selected); font-size: 13px; }
+.err { margin-top: 14px; color: var(--rejected); font-size: 13px; }
+.log {
+  margin-top: 16px; background: var(--bg-sunken); border: 1px solid var(--border);
+  border-radius: 10px; padding: 12px; max-height: 300px; overflow: auto;
+  font-size: 11px; color: var(--text-muted); white-space: pre-wrap;
+}
+
+/* What-to-train picker. Each aspect maps to a disjoint set of model targets
+   (2 + 1 + 45 = all 48), so ticking one cannot silently move another. */
+.aspects { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 6px; }
+.aspect {
+  display: flex; flex-direction: column; gap: 4px; text-align: left; cursor: pointer;
+  background: var(--bg-sunken); border: 1px solid var(--border); border-radius: 10px;
+  padding: 10px 11px; transition: all 0.14s var(--ease);
+}
+.aspect:hover { border-color: var(--border-strong); }
+.aspectOn {
+  border-color: color-mix(in oklab, var(--accent) 50%, transparent);
+  background: var(--accent-soft);
+}
+.aspectTop { display: flex; align-items: center; gap: 7px; }
+.aspectBox {
+  width: 15px; height: 15px; border-radius: 4px; flex-shrink: 0;
+  border: 1px solid var(--border-strong); display: grid; place-items: center;
+  font-size: 10px; font-weight: 800; color: var(--on-accent);
+}
+.aspectOn .aspectBox { background: var(--accent); border-color: var(--accent); }
+.aspectName { font-size: 12.5px; font-weight: 700; color: var(--text); }
+.aspectOn .aspectName { color: var(--accent); }
+.aspectN {
+  margin-left: auto; font-size: 10px; font-variant-numeric: tabular-nums;
+  color: var(--text-faint); background: var(--bg); border-radius: 10px; padding: 1px 6px;
+}
+.aspectHint { font-size: 10.5px; line-height: 1.4; color: var(--text-faint); }
+.aspectNote { font-size: 11px; color: var(--text-muted); margin: 2px 0 10px; }
+
+/* Rebuild — destructive, so it reads as a deliberate choice rather than a checkbox. */
+.rebuildRow {
+  display: flex; gap: 9px; align-items: flex-start; cursor: pointer;
+  margin: 12px 0 4px; padding: 10px 12px; border-radius: 10px;
+  background: var(--bg-sunken); border: 1px solid var(--border);
+  font-size: 11.5px; line-height: 1.45; color: var(--text-faint);
+}
+.rebuildRow input { margin-top: 2px; flex-shrink: 0; }
+.rebuildRow b { color: var(--text-muted); }
+.rebuildOn {
+  border-color: rgba(208, 101, 90, 0.45); background: rgba(208, 101, 90, 0.08);
+  color: var(--text-muted);
+}
+.rebuildOn b { color: var(--rejected); }

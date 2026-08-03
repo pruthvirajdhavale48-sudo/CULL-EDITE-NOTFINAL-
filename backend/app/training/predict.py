@@ -1,0 +1,296 @@
+"""Style predictor — the inference face of Module 3, consumed by Module 4.
+
+Loads the trained style model and predicts, per frame (from its preview features
++ as-shot WB anchor):
+    temp_delta, tint_delta, exposure  (+ predictive variance -> confidence)
+
+Model selection order:
+  1. ONNX ConvNeXt-Tiny via model_zoo ('style_regressor') if the weight exists.
+  2. numpy HeteroscedasticRidge (.npz) trained by train.py.
+Both honor the delta-from-as-shot design: WB outputs are corrections to be added
+to the camera's as-shot temp/tint.
+"""
+from __future__ import annotations
+
+import logging
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+import numpy as np
+
+from .. import model_zoo
+from .develop_params import TARGET_NAMES
+from .features import FeatureSchema, extract_features
+from .regressor_numpy import HeteroscedasticRidge
+from .train import NUMPY_MODEL
+
+log = logging.getLogger("cullandedit.predict")
+
+
+# --------------------------------------------------------------------------------------- #
+# V4 white-balance override. When active AND a V4 MLP checkpoint resolves, the V4 model
+# supplies temp/tint ONLY — confidence, exposure and every other develop slider still come
+# from the shipping V2 model, so tiering / blend / scene priors / Layer-3 are byte-identical
+# and the ONLY variable is the WB number.
+#
+# GRADUATED (default ON) after clearing both gates on held-out kishor 3:
+#   - raw prediction  : V4 −99 K temp vs V2, airtight at full scale (tools/measure_wb_v4.py)
+#   - end-to-end      : V4 −40 K temp through the real resolver + scene priors, tint neutral
+#                       (tools/measure_wb_v4_endtoend.py) — the downstream did not erase it.
+# Reversible: set CULLEDIT_WB_V4=0 to force the V2 path. If no checkpoint is present, the
+# loader returns None and the resolver falls back to V2 automatically (never fails).
+# --------------------------------------------------------------------------------------- #
+def _v4_enabled() -> bool:
+    v = os.environ.get("CULLEDIT_WB_V4", "").strip().lower()
+    if v in ("0", "false", "off", "no"):
+        return False
+    return True                     # default ON; both gates cleared. CULLEDIT_WB_V4=0 to disable.
+
+
+def _v4_model_path() -> Path:
+    p = os.environ.get("CULLEDIT_WB_V4_PATH")
+    if p:
+        return Path(p)
+    return Path(__file__).resolve().parents[2] / "models" / "wb_v4" / "model.pt"
+
+
+def _load_v4():
+    """The V4 MLP model, or None when the flag is off / weights absent / load fails."""
+    if not _v4_enabled():
+        return None
+    try:
+        path = _v4_model_path()
+        if not path.is_file():
+            log.info("WB V4 requested but no checkpoint at %s — using V2", path)
+            return None
+        from ..wb.v4.model import WBMLPModel
+        m = WBMLPModel.load(path)
+        log.info("WB V4 MLP active (%s, %d features)", path, m.in_dim)
+        return m
+    except Exception as e:                               # noqa: BLE001
+        log.warning("WB V4 load failed (%s); using V2", e)
+        return None
+
+
+# --------------------------------------------------------------------------------------- #
+# wb_x10 — the DINOv2+SigLIP2 fusion WB (target_space=mired_residual). Default OFF (opposite of
+# V4, which defaults on): it must be explicitly enabled per catalog to A/B in the app, because it
+# runs two large ViTs per frame (much slower than V4's classical features). When on and a
+# checkpoint exists, it OVERRIDES temp/tint (taking precedence over V4). See wb-x10-beats-v4 /
+# wb-mired-rejected-v7: it beats V4 on median AND flattens the indoor/outdoor scene-flip.
+def _wb_x10_enabled() -> bool:
+    v = os.environ.get("CULLEDIT_WB_X10", "").strip().lower()
+    return v in ("1", "true", "on", "yes")          # default OFF
+
+
+def _wb_x10_path() -> Path:
+    p = os.environ.get("CULLEDIT_WB_X10_PATH")
+    if p:
+        return Path(p)
+    return Path(__file__).resolve().parents[2] / "models" / "wb_x10" / "model.pt"
+
+
+def _load_wb_x10():
+    """An X10Predictor, or None when the flag is off / weights absent / load fails. Lazy: the
+    heavy wb_x10 + encoder imports only happen when the flag is explicitly on."""
+    if not _wb_x10_enabled():
+        return None
+    try:
+        path = _wb_x10_path()
+        if not path.is_file():
+            log.info("WB x10 requested but no checkpoint at %s — staying on V4/V2", path)
+            return None
+        from wb_x10.inference.predict import X10Predictor
+        pred = X10Predictor.load(path)
+        log.info("WB x10 active (%s, target_space=%s) — SLOW: two ViTs/frame",
+                 path, getattr(pred.model.cfg, "target_space", "?"))
+        return pred
+    except Exception as e:                               # noqa: BLE001
+        log.warning("WB x10 load failed (%s); staying on V4/V2", e)
+        return None
+
+
+@dataclass
+class StylePrediction:
+    temp_delta: float
+    tint_delta: float
+    exposure: float
+    confidence: float  # 0..1 from predictive variance
+    source: str        # "onnx" | "ridge" | "none"
+    develop: dict = None  # ALL sliders keyed by internal name (temp/tint = delta)
+
+    def absolute_sliders(self) -> dict:
+        """The non-WB/exposure sliders to write straight into XMP."""
+        d = self.develop or {}
+        return {n: v for n, v in d.items()
+                if n not in ("temp_delta", "tint_delta", "exposure")}
+
+
+class StylePredictor:
+    def __init__(self):
+        self._ridge: Optional[HeteroscedasticRidge] = None
+        self._onnx = model_zoo.load_onnx("style_regressor")  # None if absent
+        self.schema = FeatureSchema()               # v1 until a model says otherwise
+        if self._onnx is None and Path(NUMPY_MODEL).exists():
+            self._ridge = HeteroscedasticRidge.load(Path(NUMPY_MODEL))
+            self.schema = self._schema_for(self._ridge)
+        self._learned: Optional[set] = None
+        self._v4 = _load_v4()          # None unless CULLEDIT_WB_V4 is on and a checkpoint exists
+        self._wb_x10 = _load_wb_x10()  # None unless CULLEDIT_WB_X10 is on and a checkpoint exists
+
+    @staticmethod
+    def _schema_for(ridge) -> FeatureSchema:
+        """The model tells us how to feed it — never the other way round.
+
+        A model carrying a schema is authoritative (it was saved with its own registry).
+        One without is from before schemas existed, so it is v1 by definition; we infer
+        from the weight shape rather than assume, and REFUSE to invent a registry for a
+        wide model, because a guessed registry maps camera slots to the wrong cameras and
+        would be worse than not being camera-aware at all.
+        """
+        s = FeatureSchema.from_dict(ridge.schema) if getattr(ridge, "schema", None) else None
+        if s is not None:
+            if s.dim != ridge.n_features:
+                log.error("model schema says %d features but the weights want %d — "
+                          "ignoring the schema and treating it as v1", s.dim, ridge.n_features)
+                return FeatureSchema.for_dim(ridge.n_features)
+            return s
+        return FeatureSchema.for_dim(ridge.n_features)
+
+    @property
+    def camera_aware(self) -> bool:
+        return self.schema.camera_aware
+
+    @property
+    def ready(self) -> bool:
+        return self._onnx is not None or self._ridge is not None
+
+    def learned_targets(self) -> set:
+        """The sliders this model actually learned something about.
+
+        A slider whose weights AND bias are all zero was never taught: the training
+        catalogs never moved it. The model still "predicts" it — as a confident 0.0 —
+        and that zero is indistinguishable from a real decision downstream, so it gets
+        written into Lightroom and silently flattens whatever was there.
+
+        The shipped model learned nothing for highlights, shadows, whites, texture,
+        dehaze or saturation. Callers use this to tell "the model says leave it alone"
+        apart from "the model has no opinion", and fall back to the content-aware
+        auto-tone for the latter.
+        """
+        if self._learned is not None:
+            return self._learned
+        learned = set()
+        if self._ridge is not None:
+            W = getattr(self._ridge, "W", None)
+            if W is not None:
+                for i, name in enumerate(TARGET_NAMES):
+                    if i >= W.shape[1]:
+                        break
+                    if float(np.abs(W[:, i]).sum()) > 1e-9:
+                        learned.add(name)
+        elif self._onnx is not None:
+            learned = set(TARGET_NAMES)     # a trained network has an opinion on all
+        self._learned = learned
+        return learned
+
+    def predict_from_features(self, feats: np.ndarray) -> StylePrediction:
+        if self._ridge is not None:
+            # Do not silently mix schemas. extract_features() pads to FEATURE_DIM, so a
+            # wrong-width vector could sail through and predict confident garbage; a
+            # mismatch here means the caller built the vector with a different schema than
+            # the model was trained on, and the honest answer is no prediction.
+            if feats.shape[-1] != self._ridge.n_features:
+                log.error("feature/model mismatch: got %d, model wants %d (schema v%d) — "
+                          "refusing to predict", feats.shape[-1], self._ridge.n_features,
+                          self.schema.version)
+                return StylePrediction(0.0, 0.0, 0.0, 0.0, "none", {})
+            mean, var = self._ridge.predict(feats[None, :])
+            m = mean[0]; v = var[0]
+            conf = float(np.clip(1.0 / (1.0 + np.mean(v)), 0.0, 1.0))
+            develop = {name: float(m[i]) for i, name in enumerate(TARGET_NAMES) if i < len(m)}
+            return StylePrediction(
+                develop.get("temp_delta", 0.0), develop.get("tint_delta", 0.0),
+                develop.get("exposure", 0.0), conf, "ridge", develop)
+        # ONNX path requires the raw image; predict_from_preview handles that.
+        return StylePrediction(0.0, 0.0, 0.0, 0.0, "none", {})
+
+    def predict_from_preview(self, preview_path: str,
+                             as_shot_temp: float, as_shot_tint: float,
+                             meta=None) -> StylePrediction:
+        """`meta` is a CameraMetadata. A v1 model ignores it entirely (so old models are
+        bit-identical to what they trained on); a v2 model uses it to become camera-aware.
+        Passing None to a v2 model is safe — the camera one-hot is then all-zeros, i.e.
+        'no camera opinion', and it falls back to the shared behaviour."""
+        if self._onnx is not None:
+            base = self._predict_onnx(preview_path, as_shot_temp, as_shot_tint)
+        elif self._ridge is None:
+            base = StylePrediction(0.0, 0.0, 0.0, 0.0, "none")
+        else:
+            feats = self.schema.extract(preview_path, meta)
+            base = (self.predict_from_features(feats) if feats is not None
+                    else StylePrediction(0.0, 0.0, 0.0, 0.0, "none"))
+        base = self._maybe_v4(base, preview_path, meta)
+        return self._maybe_wb_x10(base, preview_path, as_shot_temp, as_shot_tint, meta)
+
+    def _maybe_v4(self, base: StylePrediction, preview_path: str, meta) -> StylePrediction:
+        """Override ONLY temp/tint with the V4 MLP when active. Confidence, exposure and all
+        other sliders stay as the V2 model produced them, so the resolver's tiering, blend,
+        scene priors and Layer-3 see an identical prediction except for the WB value."""
+        if self._v4 is None or not preview_path:
+            return base
+        td = self._v4.predict_preview(preview_path, meta)
+        if td is None:
+            return base
+        base.temp_delta = float(td[0])
+        base.tint_delta = float(td[1])
+        if base.develop is not None:
+            base.develop["temp_delta"] = float(td[0])
+            base.develop["tint_delta"] = float(td[1])
+        base.source = "v4_mlp" if base.source == "none" else f"{base.source}+v4"
+        return base
+
+    def _maybe_wb_x10(self, base: StylePrediction, preview_path: str,
+                      as_shot_temp: float, as_shot_tint: float, meta) -> StylePrediction:
+        """Override temp/tint with wb_x10 (mired_residual) when active — takes precedence over V4.
+        Everything else (confidence, exposure, other sliders) is untouched, so the resolver sees an
+        identical prediction except for the WB value. No-op unless CULLEDIT_WB_X10 is on."""
+        if self._wb_x10 is None or not preview_path:
+            return base
+        try:
+            import cv2
+            bgr = cv2.imread(str(preview_path))
+            if bgr is None:
+                return base
+            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+            camera = getattr(meta, "model", None) if meta is not None else None
+            res = self._wb_x10.predict_rgb(rgb, float(as_shot_temp), camera=camera,
+                                           as_shot_tint=float(as_shot_tint))
+        except Exception as e:                           # noqa: BLE001 — never fail a job on WB
+            log.debug("wb_x10 predict failed for %s (%s); keeping prior WB", preview_path, e)
+            return base
+        base.temp_delta = float(res.temp - as_shot_temp)   # blended absolute -> delta the resolver wants
+        base.tint_delta = float(res.tint)
+        if base.develop is not None:
+            base.develop["temp_delta"] = base.temp_delta
+            base.develop["tint_delta"] = base.tint_delta
+        base.source = "wb_x10" if base.source == "none" else f"{base.source}+x10"
+        return base
+
+    def _predict_onnx(self, preview_path: str, as_shot_temp: float,
+                      as_shot_tint: float) -> StylePrediction:
+        try:
+            from PIL import Image
+            with Image.open(preview_path) as im:
+                arr = np.asarray(im.convert("RGB").resize((224, 224)), dtype=np.float32) / 255.0
+            chw = np.transpose(arr, (2, 0, 1))[None, ...]
+            as_shot = np.array([[as_shot_temp / 10000.0, as_shot_tint / 100.0]], dtype=np.float32)
+            outs = self._onnx.run(None, {"image": chw, "as_shot": as_shot})
+            mean, logvar = outs[0][0], outs[1][0]
+            conf = float(np.clip(1.0 / (1.0 + np.mean(np.exp(logvar))), 0.0, 1.0))
+            return StylePrediction(float(mean[0]), float(mean[1]), float(mean[2]), conf, "onnx")
+        except Exception as e:
+            log.warning("ONNX style predict failed (%s); returning neutral", e)
+            return StylePrediction(0.0, 0.0, 0.0, 0.0, "none")

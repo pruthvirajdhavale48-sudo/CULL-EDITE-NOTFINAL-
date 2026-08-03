@@ -1,0 +1,81 @@
+.authWrap {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #181818;
+  padding: 24px;
+}
+.authCard {
+  width: 100%;
+  max-width: 420px;
+  background: #1e1e1e;
+  border: 1px solid #2a2a2a;
+  border-radius: 16px;
+  padding: 28px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+}
+.brandRow { display: flex; align-items: center; gap: 10px; }
+.dot { width: 18px; height: 18px; border-radius: 6px; background: #e6b84a; }
+.brandName { font-size: 18px; font-weight: 700; color: #f2f2f2; }
+.tagline { margin: 4px 0 18px; font-size: 11px; letter-spacing: 2px; color: #7a7a7a; }
+
+.licTitle { margin: 14px 0 4px; font-size: 20px; color: #f2f2f2; }
+.licSub { margin: 0 0 18px; font-size: 13px; color: #9a9a9a; }
+.licSub b { color: #d8d8d8; }
+
+.label { display: block; font-size: 12px; color: #9a9a9a; margin: 12px 0 6px; }
+.input {
+  width: 100%;
+  background: #202020;
+  border: 1px solid #333;
+  border-radius: 10px;
+  padding: 12px 14px;
+  color: #f2f2f2;
+  font-size: 14px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 1px;
+}
+.input:focus { outline: none; border-color: #e6b84a; }
+
+.btnGold, .btnGhost {
+  width: 100%;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.btnGold { background: #e6b84a; color: #1a1a1a; }
+.btnGold:disabled { opacity: 0.5; cursor: default; }
+.btnGhost { background: transparent; color: #e6b84a; border-color: #3a3220; }
+.btnGhost:disabled { opacity: 0.5; cursor: default; }
+
+.divider { display: flex; align-items: center; gap: 12px; margin: 18px 0 6px; color: #666; font-size: 12px; }
+.divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: #2c2c2c; }
+
+.msgOk { margin-top: 14px; font-size: 13px; color: #7dd88f; }
+.msgErr { margin-top: 14px; font-size: 13px; color: #e5786f; }
+
+.signout {
+  margin-top: 22px;
+  width: 100%;
+  background: transparent;
+  border: none;
+  color: #7a7a7a;
+  font-size: 13px;
+  cursor: pointer;
+}
+.signout:hover { color: #b0b0b0; }
+
+.spinner {
+  width: 34px; height: 34px;
+  border: 3px solid #2c2c2c;
+  border-top-color: #e6b84a;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }

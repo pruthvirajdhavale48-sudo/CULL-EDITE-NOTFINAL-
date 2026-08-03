@@ -1,0 +1,60 @@
+.panel {
+  display: flex; flex-direction: column; gap: 2px;
+  height: 100%; overflow-y: auto; padding: 4px 2px 40px;
+}
+.panel::-webkit-scrollbar { width: 8px; }
+.panel::-webkit-scrollbar-thumb { background: var(--border); border-radius: 99px; }
+
+/* subject filter chips */
+.subjects { display: flex; flex-wrap: wrap; gap: 5px; padding: 2px 2px 8px; }
+.subject {
+  font-size: 11px; padding: 4px 9px; border-radius: 99px; cursor: pointer;
+  background: var(--bg-sunken); color: var(--text-muted);
+  border: 1px solid transparent; transition: all 0.15s var(--ease);
+}
+.subject:hover { color: var(--text); }
+.subOn { background: color-mix(in oklab, var(--accent) 20%, transparent); color: var(--text); border-color: color-mix(in oklab, var(--accent) 40%, transparent); }
+
+.faceFrame {
+  display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-muted);
+  padding: 4px 4px 10px; cursor: pointer; user-select: none;
+}
+.faceFrame input { accent-color: var(--accent); }
+
+/* sections */
+.section { border-top: 1px solid var(--border); padding: 8px 2px; }
+.secHead { display: flex; align-items: center; gap: 6px; }
+.caret {
+  background: none; border: none; color: var(--text-faint); cursor: pointer;
+  font-size: 10px; width: 14px; padding: 0;
+}
+.secTitle { flex: 1; font-size: 12px; font-weight: 600; color: var(--text); letter-spacing: 0.01em; }
+.secActive { color: var(--accent); }
+.icon {
+  background: none; border: none; color: var(--text-faint); cursor: pointer;
+  font-size: 13px; padding: 2px 4px; border-radius: 6px; transition: all 0.15s var(--ease);
+}
+.icon:hover { color: var(--text); background: var(--bg-hover); }
+
+.select {
+  width: 100%; margin-top: 8px; padding: 7px 10px; border-radius: var(--radius-sm, 8px);
+  background: var(--bg-sunken); color: var(--text); border: 1px solid var(--border);
+  font-size: 12px; cursor: pointer;
+}
+
+/* slider rows */
+.rows { display: flex; flex-direction: column; gap: 9px; padding: 10px 2px 4px; }
+.row { display: grid; grid-template-columns: 92px 1fr 26px; align-items: center; gap: 10px; }
+.label { font-size: 11.5px; color: var(--text-muted); white-space: nowrap; }
+.val { font-size: 11px; color: var(--text-faint); text-align: right; font-variant-numeric: tabular-nums; }
+.range {
+  -webkit-appearance: none; appearance: none; width: 100%; height: 4px; border-radius: 99px;
+  background: linear-gradient(90deg, var(--accent) 0 var(--fill), var(--bg-sunken) var(--fill) 100%);
+  cursor: pointer;
+}
+.range:disabled { opacity: 0.5; cursor: default; }
+.range::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 13px; height: 13px; border-radius: 50%;
+  background: var(--text); border: 2px solid var(--accent);
+  box-shadow: 0 0 6px color-mix(in oklab, var(--accent) 45%, transparent);
+}

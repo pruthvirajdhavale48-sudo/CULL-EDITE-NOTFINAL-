@@ -1,0 +1,50 @@
+# === Large, regenerable, or data directories (never commit) ===
+/data/
+/models/
+/release/
+/datasets/
+/backend/data/
+/backend/models/
+/frontend/release/
+/frontend/dist/
+
+# node
+node_modules/
+**/node_modules/
+
+# === Model weights / feature caches / run artifacts (regenerable) ===
+*.pt
+*.pth
+*.onnx
+*.ort
+*.npz
+*.safetensors
+*.enabled-backup
+
+# === Catalogs, previews, logs ===
+*.lrcat
+*.lrcat-*
+*.lrdata/
+*.log
+
+# === Python ===
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# === OS / editor ===
+.DS_Store
+._*
+*.swp
+.idea/
+.vscode/
+
+# === Secrets (never commit) ===
+.env
+*.env.local

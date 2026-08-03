@@ -1,0 +1,91 @@
+.overlay {
+  position: fixed; inset: 0; z-index: 100;
+  background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(3px);
+  display: grid; place-items: center; padding: 32px;
+}
+.panel {
+  width: min(560px, 100%); max-height: min(760px, 88vh);
+  display: flex; flex-direction: column;
+  background: var(--bg-elevated); border: 1px solid var(--border-strong);
+  border-radius: 14px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+}
+
+.head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 18px 20px 14px; border-bottom: 1px solid var(--border);
+}
+.title { font-size: 17px; font-weight: 700; }
+.scope { font-size: 12px; color: var(--text-muted); margin-top: 3px; }
+.x {
+  background: none; border: none; color: var(--text-muted);
+  font-size: 15px; cursor: pointer; padding: 4px 6px; border-radius: 6px;
+}
+.x:hover { color: var(--text); background: var(--bg); }
+
+.body { overflow-y: auto; padding: 6px 20px 12px; flex: 1; min-height: 0; }
+.loading, .err { padding: 28px 20px; color: var(--text-muted); font-size: 13px; }
+.err { color: #e5807f; }
+
+.section { padding: 14px 0; border-bottom: 1px solid var(--border); }
+.section:last-child { border-bottom: none; }
+.secHead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.secTitle {
+  font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--text-muted);
+}
+.secActions { display: flex; gap: 14px; }
+.selAll, .deselAll {
+  background: none; border: none; cursor: pointer; font-size: 12.5px; padding: 0;
+}
+.selAll { color: var(--gold); }
+.deselAll { color: #e5807f; }
+.selAll:disabled, .deselAll:disabled { color: var(--text-muted); opacity: 0.4; cursor: default; }
+
+/* two columns, like the reference */
+.opts { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; }
+.opt {
+  display: flex; align-items: center; gap: 9px; cursor: pointer;
+  padding: 6px 8px; border-radius: 7px; font-size: 13.5px;
+}
+.opt:hover { background: var(--bg); }
+.box {
+  width: 18px; height: 18px; flex: 0 0 18px; border-radius: 5px;
+  border: 1.5px solid var(--border-strong); background: transparent;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; line-height: 1; font-weight: 700; color: #181818;
+}
+.boxOn { background: var(--gold); border-color: var(--gold); }
+.optLabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.optCount { color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+.labelRow { display: inline-flex; align-items: center; gap: 7px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid transparent; }
+
+.foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 14px 20px; border-top: 1px solid var(--border);
+}
+.footRight { display: flex; align-items: center; gap: 14px; }
+.total { display: flex; align-items: baseline; gap: 9px; font-size: 13px; color: var(--text-muted); }
+.total b { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.totalOn { color: var(--gold); }
+.totalZero { color: var(--rejected); }
+.counting { font-size: 12.5px; color: var(--text-faint); }
+.activeNote {
+  font-size: 11px; color: var(--text-faint); padding: 2px 8px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 20px;
+}
+.apply:disabled { opacity: 0.4; cursor: default; filter: none; }
+.clear {
+  background: none; border: 1px solid var(--border-strong); color: var(--text-muted);
+  padding: 8px 14px; border-radius: 9px; font-size: 13px; cursor: pointer;
+}
+.clear:hover:not(:disabled) { color: var(--text); }
+.clear:disabled { opacity: 0.4; cursor: default; }
+.apply {
+  background: var(--gold); color: #181818; border: none; font-weight: 700;
+  padding: 9px 22px; border-radius: 9px; font-size: 13.5px; cursor: pointer;
+}
+.apply:hover { filter: brightness(1.06); }
+
+@media (max-width: 520px) { .opts { grid-template-columns: 1fr; } }

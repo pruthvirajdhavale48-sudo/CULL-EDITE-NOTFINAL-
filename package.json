@@ -1,0 +1,19 @@
+{
+  "name": "cullandedit-root",
+  "version": "0.1.0",
+  "private": true,
+  "description": "CullAndEdit — repo-root convenience scripts. The app lives in frontend/ (Electron+React) and backend/ (FastAPI).",
+  "scripts": {
+    "start": "npm --prefix frontend start",
+    "dev": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build",
+    "electron": "npm --prefix frontend run electron",
+    "install:frontend": "npm --prefix frontend install",
+    "backend": "cd backend && python3 -m uvicorn app.main:app --host 127.0.0.1 --port 8765"
+  },
+  "dependencies": {
+    "@better-auth/infra": "^0.3.7",
+    "better-auth": "^1.6.25",
+    "mysql2": "^3.23.2"
+  }
+}

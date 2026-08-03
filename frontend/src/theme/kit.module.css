@@ -1,0 +1,157 @@
+/* Shared UI primitives — imported by every page as `import k from kit.module.css`. */
+
+.page { padding: 32px 40px 48px; max-width: 1360px; margin: 0 auto; }
+.pageWide { padding: 24px 32px 40px; }
+
+.overline {
+  color: var(--gold); font-size: 12px; font-weight: 700;
+  letter-spacing: 0.22em; text-transform: uppercase; margin-bottom: 18px;
+}
+.h1 { font-size: 52px; line-height: 1.04; font-weight: 700; letter-spacing: -0.02em; }
+.lead { color: var(--text-muted); font-size: 15px; line-height: 1.6; max-width: 620px; }
+.eyebrow { font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-faint); }
+
+/* ── editorial page head ──────────────────────────────────────────────────────
+   One voice for all five pages: a small kicker naming where you are in the
+   workflow, an oversized flush-left title, a prism rule, then the lead. Flush
+   left and asymmetric on purpose — centred headings over centred body copy is
+   what made this read as a template landing page rather than a tool. */
+.pageHead {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  gap: 28px; margin-bottom: 30px;
+}
+.pageHeadMain { min-width: 0; }
+.kicker {
+  color: var(--accent); font-size: 10.5px; font-weight: 800;
+  letter-spacing: 0.26em; text-transform: uppercase; margin-bottom: 11px;
+}
+/* h2 is now the editorial page title — bigger, tighter, and set flush left.
+   Kept as .h2 because Culling already uses it, so it upgrades for free. */
+.h2 {
+  font-size: clamp(30px, 3.4vw, 44px); font-weight: 700;
+  letter-spacing: -0.03em; line-height: 1.0;
+}
+/* The prism, compressed to a mark. The full spectrum squeezed into ~56px reads as
+   the app's signature rather than a generic divider. */
+.rule {
+  width: 56px; height: 2px; border-radius: 2px; margin: 15px 0 13px;
+  background: var(--spectrum);
+}
+.pageHeadActions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+
+/* cards */
+.card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+.cardHover { transition: border-color 0.16s var(--ease), transform 0.16s var(--ease); }
+.cardHover:hover { border-color: var(--border-strong); transform: translateY(-2px); }
+
+/* buttons */
+.btn {
+  display: inline-flex; align-items: center; gap: 8px; justify-content: center;
+  border-radius: 10px; padding: 10px 18px; font-size: 13.5px; font-weight: 600;
+  border: 1px solid var(--border-strong); background: var(--bg-elevated); color: var(--text);
+  transition: all 0.14s var(--ease); white-space: nowrap;
+}
+.btn:hover:not(:disabled) { background: var(--bg-hover); border-color: #4a4a4a; }
+.btn:disabled { opacity: 0.4; cursor: not-allowed; }
+/* The primary button is the section's light, not a fixed gold. The old gradient hard-
+   coded #edc25c on top of var(--gold); once --gold followed the section it became an
+   amber→cyan/violet smear. Both stops now come from the accent, so it stays one hue.
+   Text is --on-accent (per-section), NOT a fixed dark: violet is dark enough that
+   near-black text on it fails contrast. */
+.btnGold {
+  background: linear-gradient(180deg, var(--accent-lift), var(--accent));
+  color: var(--on-accent); border: none; font-weight: 700;
+  box-shadow: 0 1px 0 rgba(255,255,255,0.25) inset,
+              0 6px 20px -8px var(--accent), var(--shadow-sm);
+}
+/* The background MUST be re-declared here. `.btn:hover` and `.btnGold:hover` have equal
+   specificity, so .btnGold wins only for properties it actually declares — leave
+   background out and .btn:hover's dark `--bg-hover` fill applies underneath this
+   button's light-on-accent text, and the label vanishes the moment you point at it.
+   That is precisely what shipped for one iteration. Do not remove this line. */
+.btnGold:hover:not(:disabled) {
+  background: linear-gradient(180deg, var(--accent-lift), var(--accent));
+  filter: brightness(1.08);
+  box-shadow: 0 1px 0 rgba(255,255,255,0.25) inset,
+              0 8px 26px -8px var(--accent), var(--shadow-sm);
+}
+/* Disabled needs its own treatment rather than .btn's blanket opacity:0.4 — dimming a
+   high-contrast pairing to 40% leaves near-invisible text on a muddy fill. A flat muted
+   chip with muted text stays legible while still reading as unavailable. */
+.btnGold:disabled {
+  opacity: 1;
+  background: color-mix(in oklab, var(--accent) 18%, var(--bg-elevated));
+  color: var(--text-faint);
+  box-shadow: none;
+}
+.btnGoldOutline {
+  background: var(--gold-soft); color: var(--gold); border: 1px solid var(--gold-dim);
+}
+.btnGoldOutline:hover:not(:disabled) { background: rgba(230,184,74,0.2); }
+.btnGhost { background: transparent; border-color: var(--border); color: var(--text-muted); }
+.btnGhost:hover:not(:disabled) { color: var(--text); border-color: var(--border-strong); }
+
+/* inputs */
+.input {
+  width: 100%; background: var(--bg-sunken); border: 1px solid var(--border);
+  color: var(--text); padding: 11px 13px; border-radius: 10px;
+  transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+}
+.input::placeholder { color: var(--text-faint); }
+.input:focus { outline: none; border-color: var(--gold-dim); box-shadow: 0 0 0 3px var(--gold-soft); }
+.label { display: block; font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-faint); margin-bottom: 9px; }
+
+/* segmented control */
+.segmented { display: inline-flex; gap: 3px; padding: 4px; background: var(--bg-sunken); border: 1px solid var(--border); border-radius: 12px; }
+.segItem {
+  display: inline-flex; align-items: center; gap: 7px;
+  background: transparent; color: var(--text-muted); border: none; border-radius: 9px;
+  padding: 8px 18px; font-size: 13px; font-weight: 600; transition: all 0.15s var(--ease);
+}
+.segItem:hover { color: var(--text); }
+.segOn { background: var(--gold-soft); color: var(--gold); }
+
+/* badges & pills */
+.badge {
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.03em;
+  padding: 4px 10px; border-radius: 20px; white-space: nowrap;
+  background: var(--gold-soft); color: var(--gold); border: 1px solid var(--gold-dim);
+}
+.badgeMuted { background: var(--bg-sunken); color: var(--text-muted); border-color: var(--border); }
+
+/* toggle switch */
+.switch { position: relative; width: 44px; height: 24px; flex-shrink: 0; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.slider { position: absolute; inset: 0; cursor: pointer; background: var(--border-strong); border-radius: 24px; transition: 0.18s var(--ease); }
+.slider::before { content: ""; position: absolute; height: 18px; width: 18px; left: 3px; bottom: 3px; background: #fff; border-radius: 50%; transition: 0.18s var(--ease); }
+.switch input:checked + .slider { background: var(--gold); }
+.switch input:checked + .slider::before { transform: translateX(20px); background: #181818; }
+
+/* range slider */
+.range { width: 100%; accent-color: var(--gold); height: 4px; }
+
+/* breadcrumb */
+.crumbs { display: flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 13px; }
+.crumbLink { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); background: none; border: none; }
+.crumbLink:hover { color: var(--text); }
+.crumbSep { color: var(--text-faint); }
+.crumbActive { color: var(--text); font-weight: 600; }
+
+/* drop zone */
+.dropzone {
+  border: 1.5px dashed var(--border-strong); border-radius: var(--radius-lg);
+  display: grid; place-items: center; text-align: center; padding: 60px 24px;
+  transition: border-color 0.16s var(--ease), background 0.16s var(--ease);
+}
+.dropzone.drag { border-color: var(--gold); background: var(--gold-soft); }
+
+.err {
+  color: var(--rejected); font-size: 12.5px;
+  background: rgba(208, 101, 90, 0.1); border: 1px solid rgba(208, 101, 90, 0.3);
+  padding: 10px 12px; border-radius: 10px;
+}

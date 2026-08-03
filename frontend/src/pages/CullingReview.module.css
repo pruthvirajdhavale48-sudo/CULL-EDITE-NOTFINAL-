@@ -1,0 +1,637 @@
+/* Culling deck — the photo owns the screen; chrome hugs the edges.
+   Layout: slim top bar | [verdict deck | stage] | full-width filmstrip. */
+.wrap { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg); }
+
+/* ── top bar ─────────────────────────────────────────────────────────────── */
+.bar {
+  display: flex; align-items: center; gap: 14px; flex-shrink: 0;
+  padding: 10px 18px; border-bottom: 1px solid var(--border); background: var(--bg-elevated);
+}
+.back {
+  display: inline-flex; align-items: center; gap: 6px; background: none; border: none;
+  color: var(--text-muted); font-size: 13px; cursor: pointer;
+}
+.back:hover { color: var(--text); }
+.name { font-size: 14px; font-weight: 700; color: var(--text); }
+.count { font-size: 12.5px; color: var(--text-faint); }
+.spacer { flex: 1; }
+.btnBar { white-space: nowrap; }
+
+.prog {
+  display: flex; align-items: center; gap: 10px; min-width: 240px;
+  background: none; border: none; color: inherit; text-align: left;
+  cursor: pointer; padding: 4px 8px; border-radius: 8px;
+}
+.prog:hover { background: var(--bg); }
+.progInner { flex: 1; }
+.progTop { display: flex; justify-content: space-between; font-size: 11.5px; margin-bottom: 3px; }
+.progLabel { color: var(--text-muted); }
+.progPct { color: var(--gold); font-weight: 700; }
+.progBar { height: 4px; border-radius: 3px; background: var(--bg-sunken); overflow: hidden; }
+.progFill { height: 100%; background: var(--gold); transition: width 0.3s var(--ease); }
+.progMeta { font-size: 11px; color: var(--text-faint); margin-top: 3px; }
+.spinner {
+  width: 15px; height: 15px; border-radius: 50%; flex-shrink: 0;
+  border: 2px solid var(--border-strong); border-top-color: var(--gold);
+  animation: spin 0.7s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.doneChip {
+  font-size: 12px; color: var(--selected); background: rgba(76,175,120,0.1);
+  border: 1px solid rgba(76,175,120,0.35); border-radius: 20px; padding: 4px 12px;
+  white-space: nowrap;
+}
+
+/* ── "culling done" banner ───────────────────────────────────────────────────
+   Sits under the top bar rather than in it: the finish of a 6-minute job deserves
+   more than a chip, and the two next actions (open Lightroom / re-cull) need room. */
+.doneBar {
+  display: flex; align-items: center; gap: 14px; flex-shrink: 0;
+  padding: 12px 18px; border-bottom: 1px solid rgba(76,175,120,0.3);
+  background: linear-gradient(90deg, rgba(76,175,120,0.14), rgba(76,175,120,0.04));
+}
+.doneIcon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; border-radius: 50%; flex-shrink: 0;
+  background: var(--selected); color: #fff; font-size: 14px; font-weight: 700;
+}
+.doneText { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.doneText strong { font-size: 13.5px; color: var(--text); }
+.doneSub { font-size: 12.5px; color: var(--text-muted); }
+.doneActions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.doneClose {
+  background: none; border: none; color: var(--text-faint);
+  font-size: 18px; line-height: 1; cursor: pointer; padding: 2px 6px;
+}
+.doneClose:hover { color: var(--text); }
+
+/* ── centered task modal (progress + completion) ─────────────────────────────
+   The run takes over the screen so its progress and the Open-in-Lightroom step are
+   unmissable; Minimize collapses it to the top-bar chip so the grid shows through. */
+.taskOverlay {
+  position: absolute; inset: 0; z-index: 40;
+  display: grid; place-items: center;
+  background: color-mix(in oklab, var(--bg) 66%, transparent);
+  backdrop-filter: blur(7px);
+}
+.taskModal {
+  position: relative; width: min(440px, 90vw); padding: 30px 34px 26px;
+  display: flex; flex-direction: column; align-items: center; text-align: center; gap: 14px;
+  background:
+    radial-gradient(130% 90% at 50% -20%,
+      color-mix(in oklab, var(--accent) 13%, transparent), transparent 68%),
+    var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 22px;
+  box-shadow:
+    0 34px 90px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 color-mix(in oklab, #fff 7%, transparent);
+  animation: taskIn 0.28s var(--ease) both;
+}
+@keyframes taskIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.97); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* pipeline stepper — Prepare · Analyze · Deliver */
+.taskSteps { display: flex; align-items: center; gap: 14px; }
+.taskStep {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--text-faint); transition: color 0.3s var(--ease);
+}
+.taskStepDot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--border-strong); transition: background 0.3s var(--ease), box-shadow 0.3s var(--ease);
+}
+.taskStepDone { color: var(--text-muted); }
+.taskStepDone .taskStepDot { background: var(--accent); }
+.taskStepOn { color: var(--text); }
+.taskStepOn .taskStepDot {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 26%, transparent);
+}
+
+/* progress ring */
+.taskRing { position: relative; width: 118px; height: 118px; }
+.taskRingSpin { animation: taskSpin 1.05s linear infinite; }
+@keyframes taskSpin { to { transform: rotate(360deg); } }
+/* overflow:visible so the ring's soft glow radiates past the 64x64 viewBox instead of being
+   clipped to a hard square edge. The glow is a two-layer drop-shadow that HUGS the ring
+   shape (not a centred halo), so it stays a clean circle at every percentage. */
+.taskRingSvg { width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.taskRingBg { fill: none; stroke: var(--bg-sunken); stroke-width: 5; }
+.taskRingFg {
+  fill: none; stroke: url(#taskGrad); stroke-width: 5; stroke-linecap: round;
+  filter:
+    drop-shadow(0 0 3px color-mix(in oklab, var(--accent) 50%, transparent))
+    drop-shadow(0 0 8px color-mix(in oklab, var(--accent) 24%, transparent));
+  transition: stroke-dashoffset 0.5s var(--ease);
+}
+.taskRingPct {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  font-size: 27px; font-weight: 800; color: var(--text);
+  font-variant-numeric: tabular-nums; letter-spacing: -0.02em;
+}
+.taskRingDot {
+  width: 13px; height: 13px; border-radius: 50%; background: var(--accent);
+  box-shadow: 0 0 10px color-mix(in oklab, var(--accent) 70%, transparent);
+  animation: taskPulse 1.05s ease-in-out infinite;
+}
+@keyframes taskPulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.75); }
+  50%      { opacity: 1;    transform: scale(1.15); }
+}
+
+.taskIconDone {
+  display: grid; place-items: center; width: 60px; height: 60px; border-radius: 50%;
+  background: var(--selected); color: #fff; font-size: 32px; font-weight: 700;
+  box-shadow: 0 0 0 6px color-mix(in oklab, var(--selected) 18%, transparent),
+              0 8px 26px color-mix(in oklab, var(--selected) 40%, transparent);
+  animation: taskIn 0.32s var(--ease) both;
+}
+.taskTitle { font-size: 17px; font-weight: 700; color: var(--text); letter-spacing: -0.01em; }
+
+/* linear progress track */
+.taskBar {
+  width: 100%; height: 5px; border-radius: 99px; overflow: hidden;
+  background: var(--bg-sunken);
+}
+.taskBarFill {
+  height: 100%; border-radius: 99px; width: 0;
+  background: linear-gradient(90deg, var(--accent), color-mix(in oklab, var(--accent) 55%, #fff));
+  box-shadow: 0 0 8px color-mix(in oklab, var(--accent) 60%, transparent);
+  transition: width 0.5s var(--ease);
+}
+.taskBarIndet {
+  width: 34%; transition: none;
+  animation: taskIndet 1.25s ease-in-out infinite;
+}
+@keyframes taskIndet {
+  0%   { margin-left: -34%; }
+  100% { margin-left: 100%; }
+}
+
+.taskMeta { font-size: 13px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.taskCatalog { font-size: 12px; color: var(--selected); }
+.taskWarn { font-size: 12px; color: var(--gold); }
+.taskActions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 4px; }
+.taskHint { font-size: 11.5px; color: var(--text-faint); }
+
+/* ── body: deck + stage ──────────────────────────────────────────────────── */
+.body { flex: 1; display: grid; grid-template-columns: 178px 1fr; min-height: 0; }
+
+/* left verdict deck */
+.deck {
+  display: flex; flex-direction: column; gap: 18px; padding: 18px 14px;
+  border-right: 1px solid var(--border); background: var(--bg-elevated); overflow-y: auto;
+}
+
+.ring { position: relative; width: 96px; height: 96px; margin: 2px auto 0; flex-shrink: 0; }
+.ringSvg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.ringBg { fill: none; stroke: var(--bg-sunken); stroke-width: 6; }
+.ringFg {
+  fill: none; stroke: var(--gold); stroke-width: 6; stroke-linecap: round;
+  transition: stroke-dashoffset 0.45s var(--ease);
+}
+.ringText {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 1px;
+}
+.ringText b { font-size: 19px; font-weight: 700; color: var(--text); line-height: 1; }
+.ringText span { font-size: 10px; color: var(--text-faint); }
+
+/* Cull-distribution bar — the shoot's verdict split, read in one glance. */
+.dist {
+  display: flex; height: 6px; border-radius: 4px; overflow: hidden; gap: 2px;
+  background: var(--bg-sunken);
+}
+.dist span { min-width: 2px; transition: flex-grow 0.4s var(--ease); }
+.dSelSeg { background: var(--selected); }
+.dExtSeg { background: var(--extra); }
+.dRejSeg { background: var(--rejected); }
+
+/* Verdict filters — EVERY row identical: a glowing tone dot, the label, a count.
+   The only thing that changes between rows is the tone colour; the active row is a
+   tone-tinted fill with a matching left accent, applied the SAME way to all five. */
+.deckList { display: flex; flex-direction: column; gap: 5px; }
+.deckItem {
+  --tone: var(--text-faint);
+  display: flex; align-items: center; gap: 11px; width: 100%; text-align: left;
+  background: var(--bg); border: 1px solid transparent; border-radius: 11px;
+  padding: 11px 13px; cursor: pointer; color: var(--text-muted); font-size: 13px;
+  transition: background 0.14s var(--ease), border-color 0.14s var(--ease), color 0.14s var(--ease);
+}
+.deckItem:hover { border-color: var(--border-strong); color: var(--text); }
+.deckOn {
+  color: var(--text);
+  background: color-mix(in srgb, var(--tone) 15%, var(--bg));
+  box-shadow: inset 3px 0 0 var(--tone);
+}
+.dNeutral { --tone: var(--text-muted); }
+.dSel { --tone: var(--selected); }
+.dExt { --tone: var(--extra); }
+.dRej { --tone: var(--rejected); }
+.deckDot {
+  width: 9px; height: 9px; border-radius: 50%; background: var(--tone); flex-shrink: 0;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 20%, transparent);
+}
+.deckName { flex: 1; font-weight: 600; }
+.deckNum {
+  font-variant-numeric: tabular-nums; font-weight: 700; font-size: 12.5px;
+  color: var(--text);
+}
+
+.hint {
+  margin-top: auto; display: flex; flex-direction: column; gap: 5px;
+  font-size: 11px; color: var(--text-faint);
+}
+.hint kbd {
+  display: inline-block; min-width: 17px; text-align: center;
+  background: var(--bg-sunken); border: 1px solid var(--border-strong);
+  border-radius: 4px; padding: 1px 4px; margin-right: 5px;
+  font-family: inherit; font-size: 10px; color: var(--text-muted);
+}
+
+/* ── stage: full-bleed photo ─────────────────────────────────────────────── */
+/* Full RGB on the photo surround was the explicit call. It is worth knowing what it
+   costs: a colored gutter shifts how you perceive the white balance and skin tone of
+   the photo inside it (simultaneous contrast) — which is why Lightroom's is gray.
+   So the spill is a bloom BEHIND the photo, falling off to neutral before it reaches
+   the frame edge, and its whole strength is `--photo-glow` in theme/global.css.
+   Set that to 0 for a neutral gutter; nothing else needs to change. */
+.stage {
+  position: relative; display: grid; place-items: center;
+  min-height: 0; padding: 20px;
+  background:
+    radial-gradient(78% 62% at 50% 50%,
+      color-mix(in oklab, var(--accent) calc(14% * var(--photo-glow)), transparent),
+      transparent 72%),
+    var(--bg-sunken);
+}
+/* The box FILLS the stage; the photo scales inside it.
+   It used to be content-sized (max-width/max-height: 100%) with overflow:hidden, and the
+   image's own `max-height: 100%` was then a percentage of a parent whose size depended on
+   the image — circular, so it never resolved. The photo rendered at intrinsic size and the
+   box CROPPED it: a postage-stamp slice of the frame with the verdict bar cut off.
+   A definite height here is what makes the image's percentage resolve. */
+.loupe {
+  position: relative; width: 100%; height: 100%; min-width: 0; min-height: 0;
+  display: flex; align-items: center; justify-content: center;
+}
+/* The halo + verdict outline live on the IMAGE, so they still hug the photo now that the
+   box is the whole stage. */
+.loupeImg {
+  max-width: 100%; max-height: 100%; width: auto; height: auto;
+  object-fit: contain; display: block; border-radius: 10px;
+  /* The photo sits in its own light: a wavelength halo under a deep shadow, so the
+     image still reads against a dark, near-neutral immediate surround. */
+  box-shadow:
+    0 18px 50px rgba(0, 0, 0, 0.55),
+    0 0 60px -12px color-mix(in oklab, var(--accent) calc(38% * var(--photo-glow)), transparent);
+  outline: 2px solid transparent;
+  transition: outline-color 0.18s var(--ease);
+}
+.loupeSel .loupeImg { outline-color: var(--selected); }
+.loupeExt .loupeImg { outline-color: var(--extra); }
+.loupeRej .loupeImg { outline-color: var(--rejected); }
+.loupeEmpty { color: var(--text-faint); font-size: 13.5px; }
+
+/* meta strip across the top of the photo */
+.meta {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 2;
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.6), transparent);
+}
+.badge {
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+  padding: 3px 9px; border-radius: 20px;
+  background: rgba(255, 255, 255, 0.14); color: #fff; backdrop-filter: blur(6px);
+}
+.badgeSel { background: var(--selected); color: #0d2417; }
+.badgeExt { background: var(--extra); color: #241f0d; }
+.badgeRej { background: var(--rejected); color: #2a0f10; }
+.fname { flex: 1; font-size: 11.5px; color: rgba(255, 255, 255, 0.75); font-variant-numeric: tabular-nums; }
+.pos {
+  font-size: 11.5px; color: #fff; background: rgba(0, 0, 0, 0.45);
+  border-radius: 20px; padding: 3px 10px; backdrop-filter: blur(6px);
+  font-variant-numeric: tabular-nums;
+}
+
+.nav {
+  position: absolute; top: 50%; transform: translateY(-50%); z-index: 2;
+  width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(0, 0, 0, 0.45); border: none; color: #fff; cursor: pointer;
+  opacity: 0; transition: opacity 0.16s var(--ease), background 0.16s var(--ease);
+  backdrop-filter: blur(6px);
+}
+.loupe:hover .nav { opacity: 1; }
+.nav:hover { background: rgba(0, 0, 0, 0.7); }
+.navL { left: 12px; }
+.navR { right: 12px; }
+
+/* verdict bar floats on the photo — your hand never leaves the same spot */
+.actions {
+  position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 3;
+  display: flex; gap: 8px; padding: 7px; border-radius: 14px;
+  background: rgba(18, 18, 18, 0.72); border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(14px);
+}
+.act {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 9px 18px; border-radius: 10px; cursor: pointer; font-size: 13px; font-weight: 600;
+  background: rgba(255, 255, 255, 0.06); border: 1px solid transparent; color: #eaeaea;
+  transition: all 0.14s var(--ease);
+}
+.act kbd {
+  font-family: inherit; font-size: 10px; padding: 1px 5px; border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.actReject:hover, .actReject.actOn { background: var(--rejected); color: #2a0f10; }
+.actExtra:hover, .actExtra.actOn { background: var(--extra); color: #241f0d; }
+.actKeep:hover, .actKeep.actOn { background: var(--selected); color: #0d2417; }
+.actOn kbd { background: rgba(0, 0, 0, 0.16); border-color: rgba(0, 0, 0, 0.12); }
+
+/* ── filmstrip: full width, current frame auto-centres ───────────────────── */
+.strip {
+  flex-shrink: 0; display: flex; gap: 8px; align-items: center;
+  height: 104px; padding: 10px 14px; overflow-x: auto; overflow-y: hidden;
+  border-top: 1px solid var(--border); background: var(--bg-elevated);
+  scrollbar-width: thin;
+}
+.thumb {
+  position: relative; flex: 0 0 auto; width: 112px; height: 100%;
+  border-radius: 8px; overflow: hidden; cursor: pointer;
+  border: 2px solid transparent; background: var(--bg-sunken);
+  opacity: 0.55; transition: opacity 0.14s var(--ease), transform 0.14s var(--ease);
+}
+.thumb:hover { opacity: 0.9; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumbActive { opacity: 1; border-color: var(--gold); transform: translateY(-2px); }
+.thumbSel { border-color: var(--selected); opacity: 1; }
+.thumbExt { border-color: var(--extra); opacity: 1; }
+.thumbRej { border-color: var(--rejected); opacity: 0.4; }
+.thumbActive.thumbSel, .thumbActive.thumbExt, .thumbActive.thumbRej {
+  box-shadow: 0 0 0 2px var(--gold);
+}
+.thumbPh {
+  width: 100%; height: 100%; display: grid; place-items: center;
+  font-size: 9px; color: var(--text-faint); padding: 4px; text-align: center;
+}
+.thumbTag {
+  position: absolute; top: 4px; right: 4px;
+  width: 16px; height: 16px; border-radius: 4px;
+  display: grid; place-items: center; font-size: 9px; font-weight: 800;
+}
+/* .tSel / .tExt / .tRej (the tile verdict letter) are defined in the contact-sheet
+   section below as the verdict colour on a dark chip. */
+
+@media (max-width: 900px) {
+  .body { grid-template-columns: 1fr; }
+  .deck {
+    flex-direction: row; align-items: center; gap: 12px;
+    border-right: none; border-bottom: 1px solid var(--border);
+  }
+  .ring { width: 56px; height: 56px; margin: 0; }
+  .deckList { flex-direction: row; flex: 1; }
+  .hint { display: none; }
+}
+
+/* Failed import — say so, don't just show an empty stage. */
+.jobErr {
+  max-width: 460px; text-align: center; display: flex; flex-direction: column;
+  align-items: center; gap: 10px; padding: 28px;
+  background: var(--bg-elevated); border: 1px solid rgba(229, 72, 77, 0.35);
+  border-radius: 14px;
+}
+.jobErrTitle { font-size: 15px; font-weight: 700; color: #e5807f; }
+.jobErrMsg { font-size: 13px; color: var(--text-muted); line-height: 1.55; }
+
+/* ── view mode switcher (Loupe / Grid / Compare) ─────────────────────────── */
+.modes {
+  display: inline-flex; gap: 2px; padding: 3px; flex-shrink: 0;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
+}
+.modeBtn {
+  background: none; border: none; cursor: pointer; color: var(--text-muted);
+  font-size: 12.5px; font-weight: 600; padding: 5px 13px; border-radius: 7px;
+  transition: all 0.14s var(--ease);
+}
+.modeBtn:hover { color: var(--text); }
+.modeOn { background: var(--gold); color: #181818; }
+
+.zoom {
+  display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 3px;
+}
+.zoom button {
+  width: 24px; height: 24px; border-radius: 6px; border: none; cursor: pointer;
+  background: none; color: var(--text-muted); font-size: 14px; line-height: 1;
+}
+.zoom button:hover:not(:disabled) { background: var(--bg-elevated); color: var(--text); }
+.zoom button:disabled { opacity: 0.3; cursor: default; }
+.zoom span {
+  min-width: 26px; text-align: center; font-size: 11px; font-weight: 700;
+  color: var(--text-muted); font-variant-numeric: tabular-nums;
+}
+
+.sort {
+  display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; margin-left: 8px;
+}
+.sortLabel { font-size: 11px; font-weight: 700; color: var(--text-muted); }
+.sort select {
+  appearance: none; -webkit-appearance: none;
+  background: var(--bg); color: var(--text);
+  border: 1px solid var(--border); border-radius: 10px;
+  padding: 5px 26px 5px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' stroke='%238a8a8a' stroke-width='1.5' fill='none' stroke-linecap='round'/></svg>");
+  background-repeat: no-repeat; background-position: right 9px center;
+}
+.sort select:hover { border-color: var(--accent); }
+.sort select:focus { outline: none; border-color: var(--accent); }
+
+/* Tile "open larger" button — top-left, appears on hover. */
+.tileView {
+  position: absolute; top: 6px; left: 10px; z-index: 3;
+  width: 24px; height: 24px; border-radius: 4px; cursor: pointer;
+  border: 1px solid rgba(255,255,255,0.22); background: rgba(0,0,0,0.55); color: #fff;
+  font-size: 13px; line-height: 1; display: grid; place-items: center;
+  opacity: 0; transition: opacity 0.12s, background 0.12s;
+}
+.tile:hover .tileView { opacity: 1; }
+.tileView:hover { background: rgba(0,0,0,0.85); border-color: var(--accent); }
+
+/* ── LOUPE overlay (open a photo full-screen) ────────────────────────────── */
+.lbOverlay {
+  position: fixed; inset: 0; z-index: 200;
+  background: rgba(6,6,8,0.94); backdrop-filter: blur(6px);
+  display: grid; grid-template-columns: 64px 1fr 64px; align-items: center;
+}
+.lbStage {
+  grid-column: 2; justify-self: center; align-self: center;
+  max-width: 100%; max-height: 92vh; display: flex; flex-direction: column; gap: 10px;
+}
+.lbImg {
+  max-width: 100%; max-height: 84vh; object-fit: contain;
+  border-radius: 8px; box-shadow: 0 20px 60px rgba(0,0,0,0.6);
+}
+.lbPh {
+  width: 60vw; height: 60vh; display: grid; place-items: center;
+  color: var(--text-muted); background: var(--bg-elevated); border-radius: 8px;
+}
+.lbBar {
+  display: flex; align-items: center; gap: 10px; padding: 2px 4px;
+}
+.lbName { font-size: 13px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.lbReason { font-size: 12px; color: var(--text-muted); }
+.lbSpacer { flex: 1; }
+.lbBtn {
+  border: 1px solid var(--border); background: var(--bg-elevated); color: var(--text);
+  border-radius: 8px; padding: 6px 12px; font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.lbBtn:hover { border-color: var(--accent); }
+.lbClose {
+  position: absolute; top: 16px; right: 20px; z-index: 2;
+  width: 36px; height: 36px; border-radius: 10px; cursor: pointer; font-size: 22px; line-height: 1;
+  border: 1px solid var(--border); background: var(--bg); color: var(--text);
+}
+.lbClose:hover { border-color: var(--accent); }
+.lbNav {
+  width: 48px; height: 48px; border-radius: 50%; cursor: pointer; font-size: 26px; line-height: 1;
+  border: 1px solid var(--border); background: var(--bg); color: var(--text);
+  display: grid; place-items: center; align-self: center;
+}
+.lbNav:hover:not(:disabled) { border-color: var(--accent); }
+.lbNav:disabled { opacity: 0.25; cursor: default; }
+.lbPrev { grid-column: 1; justify-self: center; }
+.lbNext { grid-column: 3; justify-self: center; }
+.lbCount {
+  position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
+  font-size: 12px; font-weight: 700; color: var(--text-muted); font-variant-numeric: tabular-nums;
+}
+
+/* ── GRID mode ───────────────────────────────────────────────────────────── */
+.stageGrid {
+  place-items: stretch; overflow-y: auto; padding: 14px;
+  /* contact-sheet paper: a barely-there darker field so the frames sit ON something */
+  background:
+    radial-gradient(120% 120% at 50% 0%, rgba(255,255,255,0.015), transparent 60%),
+    #050506;
+}
+/* ── Contact-sheet grid: a pro culling instrument ────────────────────────────
+   Tight frames, a bold colour BAR down the left edge for the verdict, mono
+   metadata, and a slide-mount inner frame. Rejects desaturate and recede so the
+   sheet reads at a glance; the "why" surfaces only on hover to keep it clean.  */
+.gridWrap {
+  display: grid; grid-template-columns: repeat(var(--cols, 4), 1fr);
+  gap: 5px; align-content: start; width: 100%;
+}
+.tile {
+  --verdict: transparent;
+  position: relative; aspect-ratio: 3 / 2; border-radius: 3px; overflow: hidden;
+  cursor: pointer; background: #0a0a0c;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.05);   /* slide-mount frame */
+  transition: box-shadow 0.12s var(--ease), transform 0.1s var(--ease);
+}
+.tile img {
+  width: 100%; height: 100%; object-fit: cover; display: block;
+  transition: opacity 0.12s var(--ease), filter 0.12s var(--ease);
+}
+/* the verdict bar — the contact-sheet signature */
+.tile::before {
+  content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; z-index: 4;
+  background: var(--verdict);
+}
+.tile:hover {
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.18), 0 6px 20px rgba(0,0,0,0.55);
+  z-index: 5;
+}
+.tileActive { box-shadow: inset 0 0 0 2px var(--gold), 0 6px 20px rgba(0,0,0,0.55); z-index: 6; }
+.gSel { --verdict: var(--selected); }
+.gExt { --verdict: var(--extra); }
+.gRej { --verdict: var(--rejected); }
+.gRej img { opacity: 0.42; filter: grayscale(0.55) contrast(0.95); }
+.gRej:hover img { opacity: 0.95; filter: none; }
+
+.tileTag {
+  position: absolute; top: 5px; right: 5px; z-index: 3;
+  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 3px;
+  display: grid; place-items: center; font-size: 9px; font-weight: 800; letter-spacing: 0.5px;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  background: rgba(0,0,0,0.55); backdrop-filter: blur(4px);
+}
+/* letter is the verdict colour on a dark chip — quieter than a filled pill */
+.tSel { color: var(--selected); }
+.tExt { color: var(--extra); }
+.tRej { color: var(--rejected); }
+.tileName {
+  position: absolute; left: 9px; bottom: 5px; z-index: 3;
+  font-size: 9.5px; letter-spacing: 0.3px; font-variant-numeric: tabular-nums;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  color: rgba(255,255,255,0.82); text-shadow: 0 1px 3px rgba(0,0,0,0.95);
+  pointer-events: none; transition: opacity 0.12s var(--ease);
+}
+.tile:hover .tileName { opacity: 0; }
+/* verdict buttons appear on hover so the grid stays clean while scanning */
+.tileBar {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 3;
+  display: flex; justify-content: center; gap: 6px; padding: 8px 6px 22px;
+  background: linear-gradient(0deg, rgba(0,0,0,0.78), transparent);
+  opacity: 0; transition: opacity 0.14s var(--ease);
+}
+.tile:hover .tileBar { opacity: 1; }
+.tileAct {
+  width: 28px; height: 26px; border-radius: 5px; cursor: pointer;
+  border: 1px solid rgba(255,255,255,0.16); background: rgba(20,20,24,0.7);
+  backdrop-filter: blur(6px);
+  color: #fff; font-size: 12px; display: grid; place-items: center;
+}
+.tRejBtn:hover, .tRejBtn.tileOn { background: var(--rejected); color: #2a0f10; }
+.tExtBtn:hover, .tExtBtn.tileOn { background: var(--extra); color: #241f0d; }
+.tSelBtn:hover, .tSelBtn.tileOn { background: var(--selected); color: #0d2417; }
+
+/* ── COMPARE mode ────────────────────────────────────────────────────────── */
+.compare { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; width: 100%; height: 100%; }
+.cmpPane {
+  position: relative; display: grid; place-items: center; overflow: hidden;
+  border-radius: 12px; background: var(--bg); cursor: pointer;
+  border: 2px solid transparent; transition: border-color 0.14s var(--ease);
+}
+.cmpActive { border-color: var(--gold); }
+.cmpImg { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+.cmpActions {
+  position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 3;
+  display: flex; gap: 6px; padding: 6px; border-radius: 12px;
+  background: rgba(18,18,18,0.75); border: 1px solid rgba(255,255,255,0.1);
+  backdrop-filter: blur(12px);
+  opacity: 0; transition: opacity 0.14s var(--ease);
+}
+.cmpPane:hover .cmpActions, .cmpActive .cmpActions { opacity: 1; }
+.cmpActions .act { padding: 7px 14px; font-size: 12px; }
+
+@media (max-width: 900px) { .compare { grid-template-columns: 1fr; } }
+
+/* Culling settings (duplicates / blur / closed eyes / faces) */
+.cogBtn {
+  width: 32px; height: 32px; flex-shrink: 0; border-radius: 9px; cursor: pointer;
+  display: grid; place-items: center; font-size: 15px;
+  background: var(--bg); border: 1px solid var(--border-strong); color: var(--text-muted);
+}
+.cogBtn:hover { color: var(--gold); border-color: var(--gold-dim); }
+
+/* WHY the AI reached this verdict */
+.reason {
+  font-size: 11px; color: #fff; padding: 3px 9px; border-radius: 20px;
+  background: rgba(0, 0, 0, 0.5); backdrop-filter: blur(6px); white-space: nowrap;
+}
+/* The "why" is hidden while scanning and fades in on hover — the tiles stay clean
+   (this was the main clutter: a reason caption burned onto every frame). */
+.tileReason {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 2;
+  font-size: 10px; color: rgba(255, 255, 255, 0.96); padding: 16px 9px 6px;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0.2px;
+  background: linear-gradient(0deg, rgba(0, 0, 0, 0.92), transparent);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none;
+  opacity: 0; transition: opacity 0.12s var(--ease);
+}
+.tile:hover .tileReason { opacity: 1; }
