@@ -98,10 +98,23 @@ class CropStyle:
 def _read_catalog_crops(lrcat_path: str):
     """(angles, keep_areas) from a catalog's develop text.
 
-    Lightroom OMITS the crop keys entirely on an uncropped photo — measured: 0 of 400
-    develop texts in the kishor catalogs contain any Crop key. So an absent key means
-    "not cropped", never "cropped to the full frame", and both lists only carry photos
-    the photographer actually touched.
+    Lightroom's develop blob is SPARSE: a crop side is written only when it departs
+    from the full frame. So a photo cropped on one axis names only the sides that
+    moved — measured, a real Collective frame reads `CropBottom = 0.921875,
+    CropTop = 0.078125` and names neither Left nor Right.
+
+    Two consequences, both of which this function used to get wrong:
+
+      * an absent side means IDENTITY (0 for top/left, 1 for bottom/right), not
+        "no data". Requiring all four sides discarded every single-axis crop —
+        measured, 1,187 of 4,328 real crops, 27%, and non-randomly: exactly the
+        pure aspect-ratio changes.
+      * a photo naming NO crop side at all is genuinely uncropped and still
+        contributes nothing, so the denominator stays "photos with crop data".
+
+    (The docstring here used to claim "0 of 400 develop texts in the kishor catalogs
+    contain any Crop key". That is false for the training catalogs: 4,328 of 8,253
+    blobs carry a crop rect. The claim is what motivated the all-four-sides test.)
     """
     angles: List[float] = []
     keeps: List[float] = []
@@ -122,9 +135,13 @@ def _read_catalog_crops(lrcat_path: str):
             if m:
                 angles.append(float(m.group(1)))
             sides = {k: r.search(text) for k, r in _RE_SIDE.items()}
-            if all(sides.values()):
-                t, l, b, r = (float(sides[k].group(1))
-                              for k in ("Top", "Left", "Bottom", "Right"))
+            # `is not None`, never truthiness. These happen to be match objects today,
+            # but the moment someone stores the parsed float here instead, `all()` would
+            # read an explicit `CropTop = 0` as absent and silently drop the frame.
+            if any(m is not None for m in sides.values()):
+                t, l, b, r = (float(sides[k].group(1)) if sides[k] is not None else ident
+                              for k, ident in (("Top", 0.0), ("Left", 0.0),
+                                               ("Bottom", 1.0), ("Right", 1.0)))
                 area = max(0.0, (b - t)) * max(0.0, (r - l))
                 if 0.0 < area <= 1.0:
                     keeps.append(area)
