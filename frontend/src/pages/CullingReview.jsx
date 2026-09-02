@@ -60,7 +60,17 @@ export default function CullingReview({ jobId, jobName, onBack }) {
   const [lastRun, setLastRun] = useState(null);
   const [catalogPath, setCatalogPath] = useState(null);
   const [cullWrite, setCullWrite] = useState(null);
-const framesRef = useRef([]);
+  const [colorLabels, setColorLabels] = useState(null);
+  // Progress modal: centered while a run is in flight, collapsed to a chip when the
+  // photographer minimizes it so they can review photos while culling finishes.
+  const [minimized, setMinimized] = useState(false);
+  // The "Culling done" bar, shown once a run finishes and dismissed by hand or by
+  // starting another run.
+  const [showDone, setShowDone] = useState(false);
+  // Delivery cap: a number = exactly that many Selected, null = no cap. Owned here
+  // because CullSettings only proposes one via onApply; startAuto defaults to it.
+  const [deliveryCap, setDeliveryCap] = useState(null);
+  const framesRef = useRef([]);
   const wasRunning = useRef(false);
   const lastCullSig = useRef(null);
   const askedSettings = useRef(false);
@@ -770,6 +780,35 @@ function formatDuration(ms) {
   // Once the run has actually stopped, re-enable the Cancel control for any future run.
   useEffect(() => { if (!inProgress && cancelling) setCancelling(false); }, [inProgress, cancelling]);
 
+  // A run has FINISHED when it was running and no longer is. `wasRunning` is a ref, not
+  // state, so this fires exactly once per run rather than on every poll tick, and a
+  // cancel clears it before we get here so cancelling never shows "Culling done".
+  useEffect(() => {
+    if (inProgress || !wasRunning.current) return;
+    wasRunning.current = false;
+    setShowDone(true);
+  }, [inProgress]);
+
+  // Load job data (frames and color_labels) when component mounts
+  useEffect(() => {
+    let cancelled = false;
+    const loadJob = async () => {
+      try {
+        const job = await api.getJob(jobId);
+        if (!cancelled) {
+          setFrames(job.frames || []);
+          if (job.color_labels) {
+            setColorLabels(job.color_labels);
+          }
+        }
+      } catch (e) {
+        console.error("Failed to load job:", e);
+      }
+    };
+    loadJob();
+    return () => { cancelled = true; };
+  }, [jobId]);
+
   // This screen owns the run's on-screen indicator while it's mounted — the centered modal
   // when open, the top-bar chip when minimized. Either way, suppress the global corner dock
   // for the same job so the one cull isn't reported twice at once. Leaving the screen
@@ -855,7 +894,7 @@ function formatDuration(ms) {
       </div>
 
       {/* New Analysis Progress Modal */}
-      <AnalysisProgressModalV2
+      <AnalysisProgressModal
         isOpen={showAnalysisModal}
         onClose={handleAnalysisClose}
         onMinimize={handleAnalysisMinimize}
