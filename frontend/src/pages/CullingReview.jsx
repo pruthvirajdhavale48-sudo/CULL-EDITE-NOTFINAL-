@@ -789,24 +789,80 @@ function formatDuration(ms) {
     setShowDone(true);
   }, [inProgress]);
 
-  // Load job data (frames and color_labels) when component mounts
+  // Load the job, START INGEST if it has never run, and keep polling while it works.
+  //
+  // Three things were missing here, and together they were why a folder imported with
+  // 6,782 photos showed "0 photos · No photos in this view":
+  //
+  //   1. NOTHING EVER STARTED INGEST. `POST /jobs` only creates the record; the job sat
+  //      at state "created" with frames: [] forever. This screen renders a "Preparing
+  //      thumbnails" stage that nothing could trigger.
+  //   2. THERE WAS NO POLL. `setProgress` was never called from anywhere, so `progress`
+  //      stayed null, `ingesting`/`culling` were permanently false, and the frame list
+  //      was fetched exactly once — before ingest could have produced anything.
+  //   3. FRAMES CAME FROM THE WRONG PLACE. `GET /jobs/{id}` returns `frame_count`, NOT
+  //      `frames`, so `job.frames || []` was always []. The list lives at
+  //      `GET /jobs/{id}/frames`.
+  //
+  // The backend also names its progress fields `processed` / `current_label`, while this
+  // screen reads `done` / `message`, so the payload is mapped rather than passed through.
   useEffect(() => {
     let cancelled = false;
-    const loadJob = async () => {
+    let timer = null;
+    let askedIngest = false;
+
+    const tick = async () => {
       try {
         const job = await api.getJob(jobId);
-        if (!cancelled) {
-          setFrames(job.frames || []);
-          if (job.color_labels) {
-            setColorLabels(job.color_labels);
+        if (cancelled) return;
+
+        if (job.color_labels) setColorLabels(job.color_labels);
+        if (job.catalog_path) setCatalogPath(job.catalog_path);
+        if (job.counts) setClusters((c) => c ?? job.clusters ?? null);
+
+        const p = job.progress || {};
+        setProgress(p.stage ? {
+          stage: p.stage,
+          done: p.processed ?? 0,
+          total: p.total ?? 0,
+          message: p.current_label || "",
+          state: p.state,
+        } : null);
+        setRunning(Boolean(job.running));
+        if (job.running) wasRunning.current = true;
+        setJobError((job.errors && job.errors.length) ? job.errors.join("; ") : null);
+
+        // Photos appear as ingest writes them, so the wall fills while it runs rather
+        // than staying empty until the very end.
+        if (job.frame_count > 0) {
+          const r = await api.getFrames(jobId);
+          if (!cancelled && r?.frames) setFrames(r.frames);
+        }
+
+        // A job that has never been ingested has no thumbnails to show. Start it once,
+        // and only when nothing is already running, so a reopened screen never kicks
+        // off a second pass over the same folder.
+        if (!askedIngest && !job.running && job.frame_count === 0
+            && job.state === "created") {
+          askedIngest = true;
+          try { await api.startIngest(jobId); } catch (e) {
+            setJobError(`Could not start preparing this folder: ${e.message || e}`);
           }
         }
+
+        // Poll only while there is something to watch; otherwise settle down.
+        const busy = Boolean(job.running) || (p.stage && p.state === "running");
+        timer = setTimeout(tick, busy ? 700 : 2500);
       } catch (e) {
-        console.error("Failed to load job:", e);
+        if (!cancelled) {
+          console.error("Failed to load job:", e);
+          timer = setTimeout(tick, 3000);
+        }
       }
     };
-    loadJob();
-    return () => { cancelled = true; };
+
+    tick();
+    return () => { cancelled = true; if (timer) clearTimeout(timer); };
   }, [jobId]);
 
   // This screen owns the run's on-screen indicator while it's mounted — the centered modal
