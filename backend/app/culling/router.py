@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from ..ingest.job_model import Job
 from .service import cull_job
@@ -253,4 +253,89 @@ def api_classify_status(job_id: str):
 def api_classify_cache():
     from .categorize import cache
     return cache.stats()
+
+
+# --------------------------------------------------------------------------- #
+# Classification settings — global and per project.
+#
+# Extends the existing /jobs router rather than adding a service: these are per-project
+# settings and the project IS the job. Validation is strict at this boundary (an unknown
+# key or an unusable number is an error, not something to silently clamp), while the
+# store still clamps on read so a hand-edited file can never break a run.
+# --------------------------------------------------------------------------- #
+# Its own prefix, and not by preference: `/jobs/{job_id}` is registered by the ingest
+# router BEFORE this one, so any two-segment `/jobs/...` path is swallowed by it and
+# answers "job not found". Measured, not assumed — the first version of these routes
+# returned 404 for exactly that reason.
+settings_router = APIRouter(prefix="/classification-settings", tags=["culling"])
+
+
+class ClassifySettingsBody(BaseModel):
+    # `extra="forbid"` is load-bearing, not tidiness: Pydantic's default is to DROP
+    # unknown fields silently, so a typo'd key returned 200 and changed nothing. Section
+    # 8 wants unknown keys rejected, and this is the project's own validation framework
+    # doing it — FastAPI turns the violation into a 422 before the handler runs.
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: Optional[float] = None
+    min_confidence: Optional[float] = None
+    min_visual: Optional[float] = None
+    context_weight: Optional[float] = None
+    person_prominence: Optional[float] = None
+
+    def provided(self) -> dict:
+        return {k: v for k, v in self.model_dump().items() if v is not None}
+
+
+@settings_router.get("")
+def api_classify_settings_get():
+    """Global settings, plus the metadata the UI needs to render the panel without
+    keeping its own copy of the taxonomy."""
+    from .categorize import settings as S
+    return {"settings": S.snapshot(), "defaults": S.defaults(), **S.describe()}
+
+
+@settings_router.put("")
+def api_classify_settings_put(body: ClassifySettingsBody):
+    from .categorize import settings as S
+    try:
+        return {"settings": S.save(body.provided())}
+    except S.ValidationError as e:
+        raise HTTPException(422, str(e))
+
+
+@settings_router.post("/reset")
+def api_classify_settings_reset():
+    from .categorize import settings as S
+    return {"settings": S.reset_global()}
+
+
+@router.get("/{job_id}/classification-settings")
+def api_project_settings_get(job_id: str):
+    """The project's EFFECTIVE settings, plus which keys it actually overrode."""
+    from .categorize import settings as S
+    overrides = S.project_overrides(job_id)
+    return {"job_id": job_id, "effective": S.effective(job_id),
+            "overrides": overrides, "global": S.snapshot(),
+            "using_global": not overrides}
+
+
+@router.put("/{job_id}/classification-settings")
+def api_project_settings_put(job_id: str, body: ClassifySettingsBody):
+    """Override settings for THIS project only. The global settings are untouched."""
+    from .categorize import settings as S
+    try:
+        eff = S.save_project(job_id, body.provided())
+    except S.ValidationError as e:
+        raise HTTPException(422, str(e))
+    return {"job_id": job_id, "effective": eff,
+            "overrides": S.project_overrides(job_id), "global": S.snapshot()}
+
+
+@router.delete("/{job_id}/classification-settings")
+def api_project_settings_reset(job_id: str):
+    """Drop this project's overrides and fall back to the global settings."""
+    from .categorize import settings as S
+    return {"job_id": job_id, "effective": S.reset_project(job_id),
+            "overrides": {}, "using_global": True}
 

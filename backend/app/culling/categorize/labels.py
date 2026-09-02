@@ -152,9 +152,15 @@ def build_frame_labels(index: int, basename: str, segment_index: int,
                        event: Optional[str], event_conf: float,
                        scene: Optional[str], scene_conf: float,
                        read: SubjectRead, taxonomy,
-                       thresholds: Dict[str, float]) -> FrameClassification:
-    """Assemble every label this frame earns, in hierarchy order."""
-    low = float(thresholds.get("low", thresholds.get("medium", 0.65)))
+                       thresholds: Dict[str, float],
+                       min_confidence: float = 0.0) -> FrameClassification:
+    """Assemble every label this frame earns, in hierarchy order.
+
+    `min_confidence` is the user's global floor. It is applied ON TOP of each category's
+    own floor, so it can only ever withhold a label, never grant one.
+    """
+    low = max(float(thresholds.get("low", thresholds.get("medium", 0.65))),
+              float(min_confidence or 0.0))
     fc = FrameClassification(index=index, basename=basename, segment=segment_index,
                              event=event, scene=scene,
                              primary_subject=read.primary,
@@ -162,9 +168,10 @@ def build_frame_labels(index: int, basename: str, segment_index: int,
                              evidence=list(read.evidence))
     out: List[Label] = []
 
-    if event and event_conf >= taxonomy.floor_for("event", event):
+    mc = float(min_confidence or 0.0)
+    if event and event_conf >= max(taxonomy.floor_for("event", event), mc):
         out.append(_mk(event, "event", event_conf, taxonomy, thresholds))
-    if scene and scene_conf >= taxonomy.floor_for("scene", scene):
+    if scene and scene_conf >= max(taxonomy.floor_for("scene", scene), mc):
         out.append(_mk(scene, "scene", scene_conf, taxonomy, thresholds))
 
     # SUBJECT — the category that names a person, gated on prominence, not presence.

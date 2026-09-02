@@ -145,7 +145,9 @@ def classify_async(frames, signals=None, *, run: Optional[ClassificationRun] = N
                    manual: Optional[Dict[int, List[str]]] = None,
                    cancel_event: Optional[threading.Event] = None,
                    progress_cb: Optional[Callable] = None,
-                   on_state: Optional[Callable] = None):
+                   on_state: Optional[Callable] = None,
+                   job_id: Optional[str] = None,
+                   settings: Optional[Dict[str, float]] = None):
     """Run (or resume) classification. Returns (ClassificationResult, run).
 
     Idempotent: a second call over the same frames issues zero model calls, because
@@ -156,6 +158,29 @@ def classify_async(frames, signals=None, *, run: Optional[ClassificationRun] = N
     tax = taxonomy if taxonomy is not None else load_taxonomy()
     mid = _model_id()
     run = run if run is not None else ClassificationRun()
+
+    # SECTION 10 — a run CAPTURES its configuration once and keeps it.
+    #
+    # Option A of the two the spec offers, chosen because it is what this job
+    # architecture already does: pipeline_runner threads take their parameters at spawn
+    # and never re-read them. Re-reading settings per batch would let a slider move
+    # halfway through a shoot and leave one job carrying two configurations — the exact
+    # thing section 10 forbids. A change therefore applies to the NEXT run.
+    if settings is None:
+        from .settings import effective
+        settings = effective(job_id)
+    if run.settings and run.status == "running":
+        settings = dict(run.settings)          # resuming: keep the captured config
+    run.settings = dict(settings)
+
+    # SECTION 9 — off means off: no worker, no model call, no state churn.
+    if float(settings.get("enabled", 1.0)) < 0.5:
+        log.info("classification is disabled in settings — not starting "
+                 "(existing results are left untouched)")
+        run.status = "disabled"
+        if on_state:
+            on_state(run)
+        return None, run
 
     # A version change must never be resumed into: half the job would carry the old
     # taxonomy's labels and half the new one's.
@@ -219,7 +244,7 @@ def classify_async(frames, signals=None, *, run: Optional[ClassificationRun] = N
     # only its own frames failed while the rest of the run continues.
     try:
         result = classify(frames, signals, taxonomy=tax, scorer=batched,
-                          preset=run.preset, manual=manual)
+                          preset=run.preset, manual=manual, settings=settings)
     except Cancelled:
         run.cancel()
         if on_state:

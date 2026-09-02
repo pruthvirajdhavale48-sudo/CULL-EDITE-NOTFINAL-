@@ -32,6 +32,7 @@ class ClassificationResult:
     preset: str = "wedding"
     taxonomy_version: int = 0
     elapsed_s: float = 0.0
+    settings: Dict[str, float] = field(default_factory=dict)
 
     def collection_counts(self) -> Dict[str, int]:
         """Virtual collections (spec section 8): one photo in many, no duplicated files."""
@@ -54,6 +55,7 @@ class ClassificationResult:
 
     def to_manifest(self) -> dict:
         return {"taxonomy_version": self.taxonomy_version, "preset": self.preset,
+                "settings": dict(self.settings),
                 "elapsed_s": round(self.elapsed_s, 2),
                 "identity": self.identity.to_dict(),
                 "segments": [s.to_dict() for s in self.segments],
@@ -71,7 +73,11 @@ def _seg_signals(signals, idx: int):
 def classify(frames, signals, taxonomy: Optional[Taxonomy] = None, scorer=None,
              preset: Optional[str] = None,
              manual: Optional[Dict[int, List[str]]] = None,
-             progress_cb=None) -> ClassificationResult:
+             progress_cb=None,
+             settings: Optional[Dict[str, float]] = None) -> ClassificationResult:
+    """`settings` is the RESOLVED configuration for this run (project -> global ->
+    taxonomy). It is passed in rather than read here so a run's configuration is
+    captured once and cannot change underneath it mid-job."""
     t0 = time.perf_counter()
     tax = taxonomy if taxonomy is not None else load_taxonomy()
     from . import embedder
@@ -81,14 +87,26 @@ def classify(frames, signals, taxonomy: Optional[Taxonomy] = None, scorer=None,
     preset = preset or tax.default_preset
     allowed = tax.events_for_preset(preset)
     thresholds = dict(tax.thresholds or {})
-    ctx = tax.context or {}
+    ctx = dict(tax.context or {})
+
+    # Settings override the taxonomy's values for THIS RUN only; the taxonomy file is
+    # never rewritten, so its version — and therefore every cache key — is untouched.
+    cfg = dict(settings or {})
+    if "min_visual" in cfg:
+        ctx["min_visual"] = float(cfg["min_visual"])
+    if "context_weight" in cfg:
+        ctx["context_weight"] = float(cfg["context_weight"])
+    min_conf = float(cfg.get("min_confidence", 0.0) or 0.0)
+    prominence = dict(tax.prominence or {})
+    if "person_prominence" in cfg:
+        prominence["primary_min_area"] = float(cfg["person_prominence"])
 
     segments = segment_frames(frames, tax)
     imap = build_identity_map(signals, frames)
     imap = assign_bride_groom(imap, frames, scorer, tax)
 
     sharp_floor = sharpness_floor(signals, float(
-        (tax.prominence or {}).get("min_sharpness_pct", 0.45)))
+        prominence.get("min_sharpness_pct", 0.45)))
 
     # ---- EVENT: scored per segment, but only over the preset's events -------------
     ev_prompts, ev_owners = [], []
@@ -114,7 +132,11 @@ def classify(frames, signals, taxonomy: Optional[Taxonomy] = None, scorer=None,
                                          int(ctx.get("neighbours", 4)))
                 mean = ev_probs.mean(axis=0)
                 bi = int(np.argmax(mean))
-                if mean[bi] >= tax.floor_for("event", keys[bi]):
+                # The global minimum is a floor ON TOP of the category's own, never a
+                # replacement — raising it can only make the system more cautious, never
+                # let a category through that its own floor would have rejected.
+                gate = max(tax.floor_for("event", keys[bi]), min_conf)
+                if mean[bi] >= gate:
                     seg_event, seg_conf = keys[bi], float(mean[bi])
         seg.event, seg.event_confidence = seg_event, seg_conf
 
@@ -138,10 +160,11 @@ def classify(frames, signals, taxonomy: Optional[Taxonomy] = None, scorer=None,
             sk, sconf = scene_of.get(i, (None, 0.0))
             scene_cat = tax.scenes_of(seg_event).get(sk) if (seg_event and sk) else None
             read = read_subject(_seg_signals(signals, i), i, imap, tax, sharp_floor,
-                                scene_subject=getattr(scene_cat, "subject", None))
+                                scene_subject=getattr(scene_cat, "subject", None),
+                                prominence=prominence)
             fc = build_frame_labels(i, getattr(frames[i], "basename", "") or "",
                                     seg.index, seg_event, seg_conf, sk, sconf,
-                                    read, tax, thresholds)
+                                    read, tax, thresholds, min_confidence=min_conf)
             if manual and i in manual:
                 fc = apply_manual(fc, manual[i], tax)
             out[i] = fc
@@ -156,6 +179,7 @@ def classify(frames, signals, taxonomy: Optional[Taxonomy] = None, scorer=None,
 
     res = ClassificationResult(frames=out, segments=segments, identity=imap,  # type: ignore[arg-type]
                                preset=preset, taxonomy_version=tax.version,
+                               settings=cfg,
                                elapsed_s=time.perf_counter() - t0)
     log.info("classify: %d frames, %d segments, %.1fs, events=%s",
              len(res.frames), len(segments), res.elapsed_s,

@@ -103,14 +103,21 @@ def _is_posed(sig, faces, sharp_floor: float, min_frontality: float) -> bool:
 
 
 def read_subject(sig, frame_index: int, imap: IdentityMap, taxonomy,
-                 sharp_floor: float, scene_subject: Optional[str] = None) -> SubjectRead:
+                 sharp_floor: float, scene_subject: Optional[str] = None,
+                 prominence: Optional[Dict[str, float]] = None) -> SubjectRead:
     """Decide the primary subject and the photo types for one frame.
 
     `scene_subject` is what the frame's SCENE implies (Haldi Decorations implies decor).
     It is used only where the image itself gives no person to be about — it never
     overrides real face evidence.
     """
-    cfg = taxonomy.prominence or {}
+    # `prominence` is the run's resolved config; the taxonomy is the fallback. The
+    # dominance ratio stays a calibrated constant and is deliberately NOT exposed as a
+    # setting — it is what rejects a groom standing in a crowd, and a user lowering it
+    # would silently reintroduce exactly the false portraits section 13 forbids.
+    cfg = dict(taxonomy.prominence or {})
+    if prominence:
+        cfg.update(prominence)
     min_area = float(cfg.get("primary_min_area", DEFAULT_PRIMARY_MIN_AREA))
     ratio = float(cfg.get("dominance_ratio", DEFAULT_DOMINANCE_RATIO))
     group_min = int(cfg.get("group_min_faces", DEFAULT_GROUP_MIN_FACES))

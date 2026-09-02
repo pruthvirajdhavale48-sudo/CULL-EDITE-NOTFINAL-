@@ -51,6 +51,9 @@ class ClassificationRun:
     # frame_key -> one of the five per-image states
     frames: Dict[str, str] = field(default_factory=dict)
     errors: Dict[str, str] = field(default_factory=dict)
+    # The configuration this run CAPTURED at start. A settings change mid-run does not
+    # reach it — see the note in worker.classify_async.
+    settings: Dict[str, float] = field(default_factory=dict)
 
     # ---------------------------------------------------------------- counters
     def _count(self, state: str) -> int:
@@ -157,6 +160,7 @@ class ClassificationRun:
                 "started_at": self.started_at, "updated_at": self.updated_at,
                 "finished_at": self.finished_at,
                 "cache_hits": self.cache_hits, "model_calls": self.model_calls,
+                "settings": dict(self.settings),
                 "frames": dict(self.frames), "errors": dict(self.errors)}
 
     @classmethod
@@ -172,7 +176,8 @@ class ClassificationRun:
                 cache_hits=int(d.get("cache_hits", 0)),
                 model_calls=int(d.get("model_calls", 0)),
                 frames=dict(d.get("frames") or {}),
-                errors=dict(d.get("errors") or {}))
+                errors=dict(d.get("errors") or {}),
+                settings=dict(d.get("settings") or {}))
         return r
 
     def stale_against(self, classifier_version: int, taxonomy_version: int,

@@ -102,7 +102,15 @@ def cancel_classification(job_id: str) -> bool:
 def start_classification(job_id: str, preset: Optional[str] = None,
                          retry_failed: bool = False) -> bool:
     """Start or RESUME classification. Idempotent: a second call while one is already
-    running is refused rather than producing a duplicate run (spec section 9)."""
+    running is refused rather than producing a duplicate run.
+
+    Refuses to start at all when classification is switched off for this project, so
+    "off" costs nothing rather than spawning a thread that immediately exits.
+    """
+    from .culling.categorize.settings import enabled as _enabled
+    if not _enabled(job_id):
+        log.info("classification disabled for job %s — not starting", job_id)
+        return False
     with _lock:
         if classification_running(job_id):
             return False
@@ -156,7 +164,8 @@ def _run_classification(job_id: str, preset: Optional[str], retry_failed: bool,
     try:
         result, run = classify_async(job.frames, None, run=run, preset=preset,
                                      cancel_event=cancel_event,
-                                     progress_cb=progress_cb, on_state=on_state)
+                                     progress_cb=progress_cb, on_state=on_state,
+                                     job_id=job_id)
     except Exception as e:
         log.exception("classification thread failed for %s (%s)", job_id, e)
         run.finish()

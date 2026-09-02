@@ -17,6 +17,21 @@ export const api = {
   models: () => req("/models"),
   summary: () => req("/summary"),
 
+  // --- classification settings (AI Classification panel) ---------------------
+  // Global settings live OUTSIDE /jobs: `/jobs/{job_id}` is registered first and
+  // swallows any two-segment /jobs/... path.
+  classificationSettings: () => req("/classification-settings"),
+  saveClassificationSettings: (patch) =>
+    req("/classification-settings", { method: "PUT", body: JSON.stringify(patch) }),
+  resetClassificationSettings: () =>
+    req("/classification-settings/reset", { method: "POST", body: "{}" }),
+  projectClassificationSettings: (id) => req(`/jobs/${id}/classification-settings`),
+  saveProjectClassificationSettings: (id, patch) =>
+    req(`/jobs/${id}/classification-settings`,
+        { method: "PUT", body: JSON.stringify(patch) }),
+  resetProjectClassificationSettings: (id) =>
+    req(`/jobs/${id}/classification-settings`, { method: "DELETE" }),
+
   listJobs: () => req("/jobs"),
   // History shows RUNS, not jobs: one click of Edit/Cull fans out into a job per folder.
   listRuns: () => req("/jobs/runs"),
