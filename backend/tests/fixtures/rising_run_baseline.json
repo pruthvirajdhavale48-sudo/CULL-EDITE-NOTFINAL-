@@ -750,10 +750,33 @@
     "Rejected": 100,
     "Selected": 79
   },
+  "exclusions": {
+    "jpg": {
+      "count": 172,
+      "reason": "Not enumerated by the cull: RAW_EXTS is {.cr3 .cr2 .dng .nef .arw .raf .rw2} and excludes JPEG. Verified these are not raws skipped by mistake \u2014 all 172 JPG stems have a CR3 twin and 0 lack one, so they are JPEG exports of frames already counted, not distinct photographs."
+    },
+    "xmp": {
+      "count": 186,
+      "reason": "Pre-existing sidecars in the source folder, deliberately NOT copied into the fixture. Verification item 8 asserts no sidecar exists for an ERROR frame; pre-existing ones would make that pass or fail for the wrong reason. The cull never reads sidecars, so excluding them does not change culling behaviour."
+    }
+  },
   "files_on_disk": 186,
   "fixture": "/private/tmp/claude-501/-Volumes-Work-CULL-EDIT/0fe5b371-37df-4089-a3a4-ad042260079e/scratchpad/fixture/RISING_RUN",
   "frame_id_algo": "sha256(realpath)[:16]",
   "frames_ingested": 186,
   "frames_without_path": [],
-  "job_errors": []
+  "job_errors": [],
+  "run_conditions": {
+    "CULLEDIT_DATA_DIR": "sandboxed to scratch \u2014 the photographer's History is untouched",
+    "CULLEDIT_WRITE_CULL": "0 \u2014 no sidecars written during the before/after pair",
+    "call_path": "create_job -> ingest_job -> cull_job (the production path, in-process)",
+    "tree": "unmodified (pre-change)"
+  },
+  "source_folder": "/Volumes/Work/london freelance/RISING RUN",
+  "source_inventory": {
+    ".cr3": 186,
+    ".jpg": 172,
+    ".xmp": 186,
+    "total_files": 544
+  }
 }
