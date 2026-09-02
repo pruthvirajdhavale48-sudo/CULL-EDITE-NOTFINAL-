@@ -191,3 +191,66 @@ def api_swap_principals(job_id: str):
     return {"job_id": job_id, "bride_role": result.identity.bride_role,
             "groom_role": result.identity.groom_role,
             "collections": result.collection_counts()}
+
+
+# --------------------------------------------------------------------------- #
+# Classification lifecycle — start / resume / cancel / status / retry.
+#
+# A SECOND track, independent of the cull's. Cancelling classification leaves culling
+# alone, and classification progress is reported from its own counters rather than
+# derived from the cull's.
+# --------------------------------------------------------------------------- #
+class ClassifyBody(BaseModel):
+    preset: Optional[str] = None
+    retry_failed: bool = False
+
+
+@router.post("/{job_id}/classify")
+def api_classify_start(job_id: str, body: ClassifyBody = ClassifyBody()):
+    """Start or RESUME classification in the background.
+
+    Idempotent (spec section 9): if a run is already in flight this returns
+    already_running rather than starting a second one over the same frames.
+    """
+    from .. import pipeline_runner
+    try:
+        Job.load(job_id)
+    except Exception as e:
+        raise HTTPException(404, f"job not found: {e}")
+    started = pipeline_runner.start_classification(job_id, body.preset, body.retry_failed)
+    return {"job_id": job_id, "started": started,
+            "already_running": not started}
+
+
+@router.post("/{job_id}/classify/cancel")
+def api_classify_cancel(job_id: str):
+    """Cancel classification. Culling is untouched, and completed work is kept."""
+    from .. import pipeline_runner
+    asked = pipeline_runner.cancel_classification(job_id)
+    return {"job_id": job_id, "cancelling": asked}
+
+
+@router.get("/{job_id}/classify/status")
+def api_classify_status(job_id: str):
+    """Classification progress, reported independently of culling progress."""
+    from .categorize.runstate import ClassificationRun
+    from .. import pipeline_runner
+    try:
+        job = Job.load(job_id)
+    except Exception as e:
+        raise HTTPException(404, f"job not found: {e}")
+    run = ClassificationRun.from_dict(getattr(job, "classification", None))
+    d = run.to_dict()
+    d.pop("frames", None)          # the per-image map is large; status is a summary
+    cull = (job.clusters or {}).get("cull_counts") or {}
+    return {"job_id": job_id, "running": pipeline_runner.classification_running(job_id),
+            "classification": d,
+            "culling": {"state": job.state, "counts": cull,
+                        "total": len(job.frames)}}
+
+
+@router.get("/{job_id}/classify/cache")
+def api_classify_cache():
+    from .categorize import cache
+    return cache.stats()
+

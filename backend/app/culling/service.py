@@ -576,40 +576,32 @@ def cull_job(job: Job, delivery_cap: Optional[int] = None, progress_cb=None,
         if fid_of[i] in errors and f.bucket != ERROR:
             f.bucket, f.reason = ERROR, "Unaccounted for during the run"
 
-    # --- CATEGORISATION -----------------------------------------------------
-    # Runs AFTER bucketing and BEFORE sidecar emission, and is ADDITIVE METADATA ONLY:
-    # it reads buckets/ratings/labels and writes only `Frame.categories`. Everything it
-    # needs was computed above — face embeddings, capture times, preview JPEGs — so no
-    # CR3 is reopened. A failure here must never cost the job its cull, hence the guard.
+    # --- CATEGORISATION: QUEUED, NOT RUN HERE -------------------------------
+    # This used to call categorize_job synchronously, which put the whole classification
+    # pass — every CLIP encode for the shoot — inside the cull's critical path. The
+    # photographer could not open the review until it finished.
+    #
+    # Now the cull only does the part that is genuinely free, because it already has the
+    # data in hand: it snapshots the small vision facts classification will need (face
+    # areas, frontality, sharpness) onto each frame. That snapshot is what lets
+    # classification run later, in its own thread or in a fresh process after a restart,
+    # without a second detector pass.
+    #
+    # Nothing below this point may touch a bucket, a rating or a colour label.
     cat_elapsed = 0.0
     try:
-        from .categorize import apply_labels, categorize_job, write_manifest
+        from .categorize.worker import snapshot_signals
         _t0 = time.perf_counter()
-        cat = categorize_job(job.frames, signals, progress_cb=progress_cb)
-        apply_labels(job.frames, cat)
-        job.categories = cat.to_manifest()
-        try:
-            write_manifest(cat, Path(JOBS_DIR) / str(job.id))
-        except Exception as e:
-            log.warning("Job %s: categories.json not written (%s)", job.id, e)
+        snapshot_signals(signals, job.frames)
         cat_elapsed = time.perf_counter() - _t0
-        # The 15% budget is a delivery constraint, so it is MEASURED and logged on every
-        # run rather than assumed from a one-off benchmark.
-        cull_elapsed = max(1e-9, (time.perf_counter() - _cull_t0) - cat_elapsed)
-        share = cat_elapsed / cull_elapsed * 100.0
-        log.info("Job %s categorised in %.1fs (%.1f%% of the %.1fs cull) — events %s",
-                 job.id, cat_elapsed, share, cull_elapsed,
-                 [(d["event"], d["photos"]) for d in cat.detected_events()])
-        if share > 15.0:
-            log.warning("Job %s: categorisation cost %.1f%% of cull time, over the 15%% "
-                        "budget", job.id, share)
+        log.info("Job %s: vision snapshot for classification in %.2fs", job.id, cat_elapsed)
     except Exception as e:
-        log.exception("Job %s: categorisation failed, cull is unaffected (%s)", job.id, e)
+        log.exception("Job %s: vision snapshot failed, cull is unaffected (%s)", job.id, e)
 
     job.state = JobState.CULLED.value
     job.clusters = {**job.clusters, "cull_counts": counts,
                     "cull_errors": errors.to_list(),
-                    "categorize_seconds": round(cat_elapsed, 2),
+                    "vision_snapshot_seconds": round(cat_elapsed, 2),
                     "partition_repaired": report.partition_repaired}
     if report.partition_repaired:
         log.error("Job %s: bucket partition REPAIRED — %d frame(s) swept to ERROR",

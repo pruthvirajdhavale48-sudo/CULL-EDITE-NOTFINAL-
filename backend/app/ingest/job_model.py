@@ -213,6 +213,12 @@ class Frame:
     # `reason`, a star rating or a colour label — those are decided upstream and are
     # read-only inputs to categorisation.
     categories: Optional[Dict[str, Any]] = None
+    # The small slice of the cull's vision output that classification needs, snapshotted
+    # during culling so classification can run later — in its own thread, or in a fresh
+    # process after a restart — without a second detector pass. Face areas, frontality
+    # and sharpness only; embeddings are far too large and are not needed once the
+    # identity clustering has run.
+    vision: Optional[Dict[str, Any]] = None
 
     # --- WB resolve (Module 4) ---
     wb_tier: Optional[str] = None          # EXACT|STRONG|ESTIMATE|POOL_ANCHOR
@@ -315,6 +321,12 @@ class Job:
     updated_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     errors: List[str] = field(default_factory=list)
     progress: Dict[str, Any] = field(default_factory=dict)   # {stage, processed, total, current_label, started_at, state}
+    # Classification run state — status/total/completed/failed plus the per-image map
+    # that makes a run resumable. Kept in the JOB's own JSON rather than a parallel
+    # store, so there is exactly one thing that can be out of date. Independent of
+    # `progress`: classification progress is never derived from culling progress.
+    classification: Dict[str, Any] = field(default_factory=dict)
+    categories: Dict[str, Any] = field(default_factory=dict)
 
     # --- persistence ---
     @property
@@ -346,6 +358,8 @@ class Job:
             "errors": self.errors,
             "clusters": self.clusters,
             "progress": self.progress,
+            "classification": self.classification,
+            "categories": self.categories,
             "frames": [f.to_dict() for f in self.frames],
         }
         # The tmp name must be UNIQUE per save, not a fixed "{id}.json.tmp".
@@ -406,6 +420,8 @@ class Job:
                     "run_id": d.get("run_id"),
                     "run_label": d.get("run_label"),
                     "progress": d.get("progress") or {},
+                    "classification": d.get("classification") or {},
+                    "categories": d.get("categories") or {},
                     "cull_counts": clusters.get("cull_counts"),
                     "delivered": clusters.get("delivered"),
                     "errors": d.get("errors") or [],
