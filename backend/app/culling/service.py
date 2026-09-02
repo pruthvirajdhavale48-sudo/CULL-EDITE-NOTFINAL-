@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import logging
 import os
+import time
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, List, Optional
 
 import numpy as np
 
+from ..config import JOBS_DIR
 from ..delivery.catalog_write import write_cull_to_catalog
 from ..ingest.job_model import Job, JobState
 from . import intent as intent_mod
@@ -155,6 +158,9 @@ def cull_job(job: Job, delivery_cap: Optional[int] = None, progress_cb=None,
         job.errors.append("Cannot cull: job has no ingested frames")
         return job
 
+    # Start the clock here so the categorisation budget is measured against the REAL
+    # cull time for this job, not a benchmark from another machine.
+    _cull_t0 = time.perf_counter()
     job.state = JobState.CULLING.value
     job.save()
 
@@ -570,9 +576,39 @@ def cull_job(job: Job, delivery_cap: Optional[int] = None, progress_cb=None,
         if fid_of[i] in errors and f.bucket != ERROR:
             f.bucket, f.reason = ERROR, "Unaccounted for during the run"
 
+    # --- CATEGORISATION -----------------------------------------------------
+    # Runs AFTER bucketing and BEFORE sidecar emission, and is ADDITIVE METADATA ONLY:
+    # it reads buckets/ratings/labels and writes only `Frame.categories`. Everything it
+    # needs was computed above — face embeddings, capture times, preview JPEGs — so no
+    # CR3 is reopened. A failure here must never cost the job its cull, hence the guard.
+    cat_elapsed = 0.0
+    try:
+        from .categorize import apply_labels, categorize_job, write_manifest
+        _t0 = time.perf_counter()
+        cat = categorize_job(job.frames, signals)
+        apply_labels(job.frames, cat)
+        job.categories = cat.to_manifest()
+        try:
+            write_manifest(cat, Path(JOBS_DIR) / str(job.id))
+        except Exception as e:
+            log.warning("Job %s: categories.json not written (%s)", job.id, e)
+        cat_elapsed = time.perf_counter() - _t0
+        # The 15% budget is a delivery constraint, so it is MEASURED and logged on every
+        # run rather than assumed from a one-off benchmark.
+        cull_elapsed = max(1e-9, (time.perf_counter() - _cull_t0) - cat_elapsed)
+        share = cat_elapsed / cull_elapsed * 100.0
+        log.info("Job %s categorised in %.1fs (%.1f%% of the %.1fs cull) — %s",
+                 job.id, cat_elapsed, share, cull_elapsed, cat.counts()["event"])
+        if share > 15.0:
+            log.warning("Job %s: categorisation cost %.1f%% of cull time, over the 15%% "
+                        "budget", job.id, share)
+    except Exception as e:
+        log.exception("Job %s: categorisation failed, cull is unaffected (%s)", job.id, e)
+
     job.state = JobState.CULLED.value
     job.clusters = {**job.clusters, "cull_counts": counts,
                     "cull_errors": errors.to_list(),
+                    "categorize_seconds": round(cat_elapsed, 2),
                     "partition_repaired": report.partition_repaired}
     if report.partition_repaired:
         log.error("Job %s: bucket partition REPAIRED — %d frame(s) swept to ERROR",

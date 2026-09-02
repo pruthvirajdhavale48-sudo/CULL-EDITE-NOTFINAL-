@@ -1,0 +1,155 @@
+{
+  "_comment": [
+    "Taxonomy for the categorisation stage. DATA, not code: adding a category here",
+    "requires no code change. Two orthogonal axes.",
+    "",
+    "EVENT is decided per SEGMENT (a temporally contiguous run of frames) by a",
+    "confidence-weighted vote across that segment's frames. SUBJECT is decided per",
+    "FRAME from face count and identity.",
+    "",
+    "'prompts' are scored zero-shot against the frame's embedded preview. 'floor' is",
+    "that category's own confidence floor: below it the label is 'unsorted', which is a",
+    "first-class output and never an error.",
+    "",
+    "'principal_split' names the composite labels an event resolves to when one",
+    "principal dominates the segment, e.g. haldi -> bride_haldi / groom_haldi.",
+    "",
+    "NOTE ON LOCATION: the spec asked for app/config/scene_taxonomy.json, but app/config",
+    "is a MODULE (app/config.py). Creating app/config/ would shadow it and break every",
+    "'from ..config import SETTINGS'. Override the path with CULLEDIT_SCENE_TAXONOMY."
+  ],
+
+  "version": 1,
+
+  "event": {
+    "getting_ready": {
+      "label": "Getting Ready",
+      "floor": 0.22,
+      "prompts": [
+        "a bride getting ready with a makeup artist in a hotel room",
+        "a groom putting on his sherwani and turban before the wedding",
+        "hair and makeup preparation before a wedding"
+      ],
+      "principal_split": {"A": "bride_getting_ready", "B": "groom_getting_ready"}
+    },
+    "haldi": {
+      "label": "Haldi",
+      "floor": 0.24,
+      "prompts": [
+        "a haldi ceremony with yellow turmeric paste applied to the bride",
+        "a haldi ceremony with turmeric paste applied to the groom",
+        "friends and family smearing yellow turmeric on a person in marigold decor"
+      ],
+      "principal_split": {"A": "bride_haldi", "B": "groom_haldi"}
+    },
+    "mehndi": {
+      "label": "Mehndi",
+      "floor": 0.24,
+      "prompts": [
+        "a mehndi ceremony with henna being applied to hands",
+        "intricate henna designs on a bride's hands and arms",
+        "a mehndi party with green henna cones"
+      ],
+      "principal_split": {"A": "bride_mehndi", "B": "groom_mehndi"}
+    },
+    "baraat": {
+      "label": "Baraat",
+      "floor": 0.24,
+      "prompts": [
+        "a baraat wedding procession with a groom on a decorated horse",
+        "a wedding procession dancing in the street with a band and drums",
+        "a groom arriving in a procession surrounded by dancing relatives"
+      ],
+      "principal_split": null
+    },
+    "ceremony": {
+      "label": "Ceremony",
+      "floor": 0.22,
+      "prompts": [
+        "a wedding ceremony at a decorated mandap or altar",
+        "a couple exchanging garlands or rings at a wedding ceremony",
+        "a solemn wedding ceremony with seated guests watching"
+      ],
+      "principal_split": null
+    },
+    "rituals": {
+      "label": "Rituals",
+      "floor": 0.24,
+      "prompts": [
+        "a traditional wedding ritual with a sacred fire and a priest",
+        "religious wedding rituals with offerings and holy water",
+        "a couple performing pheras around a sacred fire"
+      ],
+      "principal_split": null
+    },
+    "portraits": {
+      "label": "Portraits",
+      "floor": 0.22,
+      "prompts": [
+        "a posed formal portrait of a well dressed person looking at the camera",
+        "a posed couple portrait against a clean background",
+        "a studio style portrait session with deliberate posing"
+      ],
+      "principal_split": null
+    },
+    "reception": {
+      "label": "Reception",
+      "floor": 0.22,
+      "prompts": [
+        "a wedding reception party with dancing and stage lighting",
+        "guests dining and toasting at a wedding reception",
+        "an evening reception with a decorated stage and a crowd"
+      ],
+      "principal_split": null
+    },
+    "birthday": {
+      "label": "Birthday",
+      "floor": 0.24,
+      "prompts": [
+        "a birthday celebration with a cake and candles",
+        "a birthday party with balloons and decorations",
+        "someone blowing out candles on a birthday cake"
+      ],
+      "principal_split": null
+    }
+  },
+
+  "subject": {
+    "bride_portrait": {"label": "Bride Portrait", "floor": 0.0},
+    "groom_portrait": {"label": "Groom Portrait", "floor": 0.0},
+    "couple":         {"label": "Couple",         "floor": 0.0},
+    "group_photo":    {"label": "Group Photo",    "floor": 0.0},
+    "family":         {"label": "Family",         "floor": 0.0},
+    "candid":         {"label": "Candid",         "floor": 0.0},
+    "detail":         {"label": "Detail",         "floor": 0.0}
+  },
+
+  "principal_cues": {
+    "_comment": [
+      "Decides WHICH principal is the bride and which is the groom, from the frames",
+      "where each appears ALONE. Scored the same zero-shot way. Deliberately attire and",
+      "context cues, never face-based gender inference."
+    ],
+    "A": [
+      "a bride in a red or pink lehenga with heavy gold jewellery and a dupatta",
+      "a woman in bridal makeup wearing a decorated saree and bangles"
+    ],
+    "B": [
+      "a groom wearing a sherwani and a turban or safa",
+      "a man in a formal wedding suit or kurta with a stole"
+    ]
+  },
+
+  "segmentation": {
+    "gap_multiplier": 6.0,
+    "min_gap_seconds": 1200,
+    "min_segment_frames": 3
+  },
+
+  "group_photo": {
+    "_comment": "The >=5-face posed/candid split. All three must hold for 'posed'.",
+    "min_faces": 5,
+    "min_frontality": 0.55,
+    "min_sharpness_pct": 0.45
+  }
+}

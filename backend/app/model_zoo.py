@@ -51,12 +51,12 @@ REGISTRY: Dict[str, ModelSpec] = {
     # these are present-and-loadable but NOT consumed — consumed=False keeps the UI honest.
     "dinov2": ModelSpec(
         "dinov2", "onnx", "encoders/dinov2_vitb14.onnx",
-        "DINOv2 self-supervised image encoder (primary features)", "encoder",
+        "DINOv2 self-supervised image encoder (primary features for culling grouping)", "culling",
         label="DINOv2", consumed=False,
     ),
     "siglip2": ModelSpec(
         "siglip2", "onnx", "encoders/siglip2_so400m.onnx",
-        "SigLIP2 image-text encoder (scene/semantic features)", "encoder",
+        "SigLIP2 image-text encoder (scene/semantic features for culling)", "culling",
         label="SigLIP 2", consumed=False,
     ),
     # --- Module 2: culling detectors ---
@@ -182,6 +182,13 @@ REGISTRY: Dict[str, ModelSpec] = {
         "curl", "onnx", "enhance/curl.onnx", "CURL global enhancement", "enhance",
         label="CURL", consumed=False,
     ),
+    # Shadow/Black prediction model — per-photo tonal correction from trained model.
+    # DECLARED but no weight exists yet; consumed=False keeps the UI honest.
+    "shadow_black": ModelSpec(
+        "shadow_black", "onnx", "shadow_black/model.onnx",
+        "Shadow/Black MLP predictor (histogram + face/skin exposure + scene + camera)",
+        "technical_correction", label="Shadow/Black MLP", consumed=False,
+    ),
 }
 
 # --------------------------------------------------------------------------- #
@@ -200,6 +207,47 @@ _missing_warned: set[str] = set()
 SEALED_DIR = MODELS_DIR / "sealed"
 _vault = None
 _vault_tried = False
+
+
+# --------------------------------------------------------------------------- #
+# Zero-shot image/text encoder (categorisation stage).
+#
+# NOT SigLIP2, and the reason is measured rather than preferential. The registered
+# `siglip2` weight above exports a single tower — IN image[1,3,384,384], OUT
+# features[1,1152] — with no text tower and no tokenizer anywhere under MODELS_DIR.
+# Zero-shot scoring needs BOTH towers in one shared space, so that file cannot do it.
+#
+# OpenCLIP ViT-B-32 (laion2b_s34b_b79k) has both towers in a matched 512-d space and is
+# already present in the local HuggingFace cache. It is declared HERE, with everything
+# else, so no model reference lives outside this module — `app/culling/moments.py`
+# currently loads these same weights inline while logging them as "SigLIP2".
+#
+# The weights load from the HF cache with HF_HUB_OFFLINE forced on by the caller, so a
+# cold cache fails immediately instead of reaching for the network mid-job.
+ZERO_SHOT_ENCODER = {
+    "arch": "ViT-B-32",
+    "pretrained": "laion2b_s34b_b79k",
+    "hf_repo": "laion/CLIP-ViT-B-32-laion2B-s34B-b79K",
+    "embed_dim": 512,
+    "purpose": "zero-shot scene/event scoring for categorisation",
+    "module": "culling.categorize",
+}
+
+
+def zero_shot_encoder_spec() -> Dict[str, object]:
+    """The one place the categorisation encoder is named."""
+    return dict(ZERO_SHOT_ENCODER)
+
+
+def zero_shot_encoder_cached() -> bool:
+    """Is the weight actually in the local HF cache? Used by `status()` so the admin
+    panel can tell 'installed' from 'would download', without triggering a download."""
+    try:
+        from huggingface_hub import snapshot_download
+        snapshot_download(ZERO_SHOT_ENCODER["hf_repo"], local_files_only=True)
+        return True
+    except Exception:
+        return False
 
 
 def _get_vault():

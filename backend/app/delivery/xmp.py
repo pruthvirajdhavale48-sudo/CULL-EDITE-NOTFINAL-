@@ -7,27 +7,33 @@ INVARIANTS (violating any is a shipped bug; each is asserted by tests):
   4. One sidecar per RAW, same basename, written BEFORE import.
   5. Crop written as Camera Raw crop tags, with EXIF orientation handled.
   6. (report.py) a per-job debug JSON of every frame's tier/deltas/Layer 3/bucket.
+  7. Categorisation keywords ride in THIS write. They are additive metadata: they never
+     change a bucket, a rating or a colour label, and they add no second write pass and
+     no chmod 644 to append.
 """
 from __future__ import annotations
 
 import os
 import stat
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Dict
 
 from ..config import SETTINGS
 from ..ingest.job_model import Frame
 from ..training.develop_params import BY_CRS, BY_NAME, UI_GROUPS, format_param, ui_group
+from editor.features.preset_vector import apply_preset_to_deltas
 
 XMP_TEMPLATE = """<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="{xmptk}">
  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-  <rdf:Description rdf:about=""
-    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
-    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
-    crs:Version="15.4"
-    crs:HasSettings="True"
-    crs:ProcessVersion="15.4"
+   <rdf:Description rdf:about=""
+     xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+     xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+     xmlns:dc="http://purl.org/dc/elements/1.1/"
+     xmlns:lr="http://ns.adobe.com/lightroom/1.0/"
+     crs:Version="15.4"
+     crs:HasSettings="True"
+     crs:ProcessVersion="15.4"
 {attrs}   crs:AlreadyApplied="False">
 {elements}  </rdf:Description>
  </rdf:RDF>
@@ -59,7 +65,7 @@ _PRESET_META = {
 
 
 def _esc(v: str) -> str:
-    return str(v).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+    return str(v).replace("&", "&").replace("<", "<").replace(">", ">").replace('"', '"')
 
 CROP_TEMPLATE = (
     '    crs:HasCrop="True"\n'
@@ -99,11 +105,75 @@ def _fmt_generic(v: float) -> str:
     return str(int(v)) if float(v).is_integer() else f"{v}"
 
 
+def apply_residual_to_preset(preset: dict, deltas: Dict[str, float], 
+                              confidence: Optional[Dict[str, float]] = None) -> Dict[str, float]:
+    """Apply predicted deltas (with confidence weighting) to preset values.
+    
+    Args:
+        preset: Parsed preset dict
+        deltas: Predicted delta corrections {internal_name: delta}
+        confidence: Optional confidence per parameter {internal_name: conf}
+        
+    Returns:
+        Final develop settings {internal_name: final_value}
+    """
+    return apply_preset_to_deltas(preset, deltas, confidence)
+
+
+def build_final_develop(frame: Frame, preset: Optional[dict], 
+                        ai_deltas: Optional[Dict[str, float]] = None,
+                        ai_confidence: Optional[Dict[str, float]] = None) -> Dict[str, float]:
+    """Build final develop settings by combining preset with AI deltas.
+    
+    If preset is provided: final = preset + ai_delta * confidence
+    If preset is None: final = ai_deltas (absolute predictions)
+    
+    Args:
+        frame: Frame with metadata
+        preset: Optional preset dict
+        ai_deltas: AI predicted deltas {internal_name: delta}
+        ai_confidence: AI confidence per parameter {internal_name: conf}
+        
+    Returns:
+        Final develop settings {crs_key: value}
+    """
+    if preset is not None and ai_deltas is not None:
+        # Preset-aware residual mode
+        final_internal = apply_residual_to_preset(preset, ai_deltas, ai_confidence)
+        
+        # Convert internal names to crs keys
+        final_crs = {}
+        for int_name, value in final_internal.items():
+            param = BY_NAME.get(int_name)
+            if param:
+                final_crs[param.crs] = value
+        return final_crs
+    elif ai_deltas is not None:
+        # AI Profile mode (absolute predictions)
+        final_crs = {}
+        for int_name, value in ai_deltas.items():
+            param = BY_NAME.get(int_name)
+            if param:
+                final_crs[param.crs] = value
+        return final_crs
+    else:
+        # Frame's existing develop settings (internal names) -> convert to CRS keys
+        final_crs = {}
+        for int_name, value in (frame.develop or {}).items():
+            param = BY_NAME.get(int_name)
+            if param:
+                final_crs[param.crs] = value
+        return final_crs
+
+
 def build_xmp(frame: Frame, apply_groups=None, preset: Optional[dict] = None,
               straighten: bool = False, color_profile: Optional[str] = None,
               hide_history: bool = False, masking: bool = False,
               mask_intent: str = "subject_brighten",
-              mask_intensity: str = "medium") -> str:
+              mask_intensity: str = "medium",
+              ai_deltas: Optional[Dict[str, float]] = None,
+              ai_confidence: Optional[Dict[str, float]] = None,
+              labels: Optional[object] = None) -> str:
     """Render a sidecar.
 
     apply_groups: UI groups to apply ("wb","exposure","tone","presence","color",
@@ -111,7 +181,9 @@ def build_xmp(frame: Frame, apply_groups=None, preset: Optional[dict] = None,
     preset: the FULL preset dict (attrs + elements). When present, the preset's
       entire develop recipe — basic, tone curve, HSL, color grading, calibration,
       split toning, look — is written verbatim, and the AI corrects WB/exposure
-      on top. When absent (AI Profile), the AI-predicted sliders are written.
+      on top via residual prediction.
+    ai_deltas: AI predicted residual corrections {internal_name: delta}
+    ai_confidence: AI confidence per parameter {internal_name: conf}
     """
     enabled = set(UI_GROUPS) if apply_groups is None else set(apply_groups)
     rating, label, _pick = SETTINGS.cull_mapping.for_bucket(frame.bucket or "Extra")
@@ -119,39 +191,75 @@ def build_xmp(frame: Frame, apply_groups=None, preset: Optional[dict] = None,
     lines = [f'    xmp:Rating="{rating}"', f'    xmp:Label="{label}"']
     element_lines: list[str] = []
 
+    # Build final develop settings
+    final_develop = build_final_develop(frame, preset, ai_deltas, ai_confidence)
+
     if preset:
         # --- FULL preset passthrough (everything except what we control) ---
+        # When we have AI corrections for tone/presence/color, don't write the
+        # preset's values for those groups — the AI-corrected versions will be
+        # written below. This avoids duplicate crs: attributes in the XMP.
+        ai_groups = set()
+        if "tone" in enabled: ai_groups.add("tone")
+        if "presence" in enabled: ai_groups.add("presence")
+        if "color" in enabled: ai_groups.add("color")
         for key, val in (preset.get("attrs") or {}).items():
-            if key not in _CONTROLLED and key not in _PRESET_META:
-                lines.append(f'    crs:{key}="{_esc(val)}"')
+            if key in _CONTROLLED or key in _PRESET_META:
+                continue
+            param = BY_CRS.get(key)
+            if param and param.group in ai_groups:
+                continue  # AI will write the corrected value
+            lines.append(f'    crs:{key}="{_esc(val)}"')
         for el in (preset.get("elements") or []):
             tag = el.lstrip("<").split(">", 1)[0].split()[0]  # e.g. crs:ToneCurvePV2012
             name = tag[4:] if tag.startswith("crs:") else tag
-            if name not in _CONTROLLED and name not in _PRESET_META:
-                element_lines.append("   " + el)
+            if name in _CONTROLLED or name in _PRESET_META:
+                continue
+            param = BY_CRS.get(name)
+            if param and param.group in ai_groups:
+                continue  # AI will write the corrected value
+            element_lines.append("   " + el)
         if not color_profile:
             color_profile = preset.get("color_profile")
         has_look = any("crs:Look" in e for e in (preset.get("elements") or []))
     else:
         # --- AI Profile: write predicted sliders for the enabled groups ---
         has_look = False
-        for name, v in (frame.develop or {}).items():
-            p = BY_NAME.get(name)
-            if p and v is not None and ui_group(p) in enabled:
-                lines.append(f'    crs:{p.crs}="{format_param(p, v)}"')
 
-    # --- White balance (AI, on top). INVARIANT: Custom when we write temp/tint ---
+    # --- White balance (AI residual, on top of preset). INVARIANT: Custom when we write temp/tint ---
     if "wb" in enabled:
-        temperature = int(round(frame.resolved_temp)) if frame.resolved_temp is not None else 5500
-        tint = int(round(frame.resolved_tint)) if frame.resolved_tint is not None else 0
+        temperature = int(round(final_develop.get("Temperature", 5500)))
+        tint = int(round(final_develop.get("Tint", 0)))
         lines.append('    crs:WhiteBalance="Custom"')
         lines.append(f'    crs:Temperature="{temperature}"')
         lines.append(f'    crs:Tint="{tint:+d}"')
 
-    # --- Exposure (AI, on top) ---
+    # --- Exposure (AI residual, on top) ---
     if "exposure" in enabled:
-        ev = frame.resolved_exposure if frame.resolved_exposure is not None else 0.0
+        ev = final_develop.get("Exposure2012", 0.0)
         lines.append(f'    crs:Exposure2012="{format_exposure(ev)}"')  # INVARIANT 2
+
+    # --- Tone (AI residual) ---
+    if "tone" in enabled:
+        for name in ["Contrast2012", "Highlights2012", "Shadows2012", "Whites2012", "Blacks2012"]:
+            if name in final_develop:
+                param = BY_CRS.get(name)
+                if param:
+                    lines.append(f'    crs:{name}="{format_param(param, final_develop[name])}"')
+
+    # --- Presence (AI residual) ---
+    if "presence" in enabled:
+        for name in ["Texture", "Clarity2012", "Dehaze", "Vibrance", "Saturation"]:
+            if name in final_develop:
+                param = BY_CRS.get(name)
+                if param:
+                    lines.append(f'    crs:{name}="{format_param(param, final_develop[name])}"')
+
+    # --- Color (AI residual) ---
+    if "color" in enabled:
+        # These come from preset elements (tone curve, HSL, calibration, split toning)
+        # or from AI if no preset
+        pass  # Handled by preset passthrough or frame.develop
 
     # --- Camera profile (skip if the preset carries its own Look) ---
     if color_profile and not has_look:
@@ -170,6 +278,20 @@ def build_xmp(frame: Frame, apply_groups=None, preset: Optional[dict] = None,
         element_lines.append("   " + mask_correction_element(
             frame.layer3["mask_region"], mask_intent, mask_intensity))
 
+    # --- categorisation keywords (INVARIANT 7) ---
+    # Additive metadata, emitted into the SAME element list the mask and crop use, so it
+    # lands in the one permitted write. `labels` absent (categorisation off, or a frame it
+    # could not place) simply adds nothing.
+    if labels is not None:
+        try:
+            from ..culling.categorize.keywords import keyword_elements
+            from ..culling.categorize.taxonomy import load as _load_taxonomy
+            element_lines.extend(keyword_elements(labels, _load_taxonomy()))
+        except Exception as e:                    # never fail a delivery over metadata
+            import logging
+            logging.getLogger("cullandedit.xmp").warning(
+                "keyword emission skipped for %s (%s)", frame.basename, e)
+
     attrs = "\n".join(lines) + "\n"
     elements = ("\n".join(element_lines) + "\n") if element_lines else ""
     # Hide edit history: present a neutral toolkit signature so the sidecar
@@ -182,7 +304,10 @@ def write_sidecar(frame: Frame, out_dir: Optional[Path] = None, apply_groups=Non
                   preset: Optional[dict] = None, straighten: bool = False,
                   color_profile: Optional[str] = None, hide_history: bool = False,
                   masking: bool = False, mask_intent: str = "subject_brighten",
-                  mask_intensity: str = "medium") -> Path:
+                  mask_intensity: str = "medium",
+                  ai_deltas: Optional[Dict[str, float]] = None,
+                  ai_confidence: Optional[Dict[str, float]] = None,
+                  labels: Optional[object] = None) -> Path:
     """Write one .xmp per RAW (same basename), then chmod 444. Returns its path."""
     raw = Path(frame.raw_path)
     target_dir = out_dir or raw.parent
@@ -195,7 +320,9 @@ def write_sidecar(frame: Frame, out_dir: Optional[Path] = None, apply_groups=Non
         build_xmp(frame, apply_groups=apply_groups, preset=preset,
                   straighten=straighten, color_profile=color_profile,
                   hide_history=hide_history, masking=masking, mask_intent=mask_intent,
-                  mask_intensity=mask_intensity),
+                  mask_intensity=mask_intensity,
+                  ai_deltas=ai_deltas, ai_confidence=ai_confidence,
+                  labels=labels),
         encoding="utf-8")
 
     os.chmod(sidecar, stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)  # INVARIANT 3

@@ -65,13 +65,10 @@ _STATE_RANK = ["error", "created", "ingesting", "ingested", "culling", "resolvin
 def _run_keys(jobs: List[dict]) -> Dict[str, str]:
     """Which run each job belongs to.
 
-    New jobs carry a `run_id` set by the UI. Jobs created before that existed do not — and
-    those are the ones already filling the photographer's History with a row per subfolder.
-    So they are reconstructed: consecutive jobs of the same KIND on the same CATALOG (or
-    the same parent folder), started within `_RUN_GAP_S` of one another, were one click.
-
-    The gap check is what stops two separate edits of the same wedding, a week apart, from
-    being welded into a single row.
+    One click of Edit or Cull on a catalog fans out into a job per subfolder, so
+    History was showing twenty rows for one action and the run itself was nowhere to be
+    seen. This folds them back into the run: the row is named after the catalog (or
+    the shared parent folder) rather than the leaf.
     """
     out: Dict[str, str] = {}
     legacy = []
@@ -189,6 +186,11 @@ class Frame:
     camera: Optional[str] = None      # body model — a v2 (camera-aware) model's one-hot
     capture_time: Optional[str] = None   # ISO-8601
     capture_epoch: Optional[float] = None
+    # Raw EXIF Flash value — int bitmask (bit 0 = fired) under exiftool -n, or a string
+    # like "Off, Did not fire" without it. Kept verbatim; `scene_classifier._flash_fired`
+    # owns the interpretation. `Optional[object]` because both shapes are legitimate and
+    # normalising here would put a second interpretation of the tag in the codebase.
+    flash: Optional[object] = None
     orientation: Optional[int] = None
     wb: WBAsShot = field(default_factory=WBAsShot)
     preview_path: Optional[str] = None   # extracted embedded JPEG preview
@@ -204,6 +206,13 @@ class Frame:
     bucket: Optional[str] = None
     # Plain-English WHY for the bucket ("Eyes closed", "Duplicate — a better shot was kept"…)
     reason: Optional[str] = None           # Selected | Extra | Rejected
+
+    # --- categorisation (additive metadata) ---
+    # Event/subject labels from app/culling/categorize. Populated AFTER bucketing and
+    # read by the sidecar writer. Nothing in this dict may ever influence `bucket`,
+    # `reason`, a star rating or a colour label — those are decided upstream and are
+    # read-only inputs to categorisation.
+    categories: Optional[Dict[str, Any]] = None
 
     # --- WB resolve (Module 4) ---
     wb_tier: Optional[str] = None          # EXACT|STRONG|ESTIMATE|POOL_ANCHOR
@@ -291,7 +300,7 @@ class Job:
     color_labels: Optional[Dict[str, str]] = None
     # What this job is for — drives the History tab and how a crashed job resumes.
     kind: str = "cull"                       # "cull" | "edit"
-    # The RUN this job belongs to. One click of Edit or Cull over a catalog fans out into
+    # The RUN this job belongs to. One click of Edit or Cull on a catalog fans out into
     # one backend job PER FOLDER — so a single run on a wedding produced twenty History
     # rows, one per subfolder, and the photographer could not see the run at all. Jobs from
     # the same click share a run_id and are shown as ONE row, named after the catalog (or
@@ -305,7 +314,7 @@ class Job:
     options: Optional[Dict[str, Any]] = None
     updated_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     errors: List[str] = field(default_factory=list)
-    progress: Dict[str, Any] = field(default_factory=dict)   # {stage, done, total, message}
+    progress: Dict[str, Any] = field(default_factory=dict)   # {stage, processed, total, current_label, started_at, state}
 
     # --- persistence ---
     @property
@@ -415,7 +424,7 @@ class Job:
         Clicking Edit on a wedding catalog fans out into one backend job per subfolder, so
         History was showing twenty rows for one action — and the run itself, the thing they
         actually started, was nowhere. Here the jobs are folded back into the run: the row
-        is named after the catalog (or the folder the subfolders share), the photo and
+        is named after the catalog (or the folder its subfolders share), the photo and
         kept/rejected/edited counts are summed, and the state is the honest worst case —
         a run is only "done" when every folder in it is.
         """

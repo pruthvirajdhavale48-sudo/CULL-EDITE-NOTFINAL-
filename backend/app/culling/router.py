@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from ..ingest.job_model import Job
 from .service import cull_job
+from .active_learning import record_correction, flush_learner, active_learning_stats
 
 router = APIRouter(prefix="/jobs", tags=["culling"])
 
@@ -57,3 +58,130 @@ def api_write_catalog(job_id: str):
     job.clusters = {**job.clusters, "cull_write": report}
     job.save()
     return report
+
+
+class CorrectionBody(BaseModel):
+    basename: str
+    bucket: str  # "Selected" | "Extra" | "Rejected"
+    signals: dict  # FrameSignals serialized
+
+
+@router.post("/{job_id}/frames/{basename}/correction")
+def api_record_correction(job_id: str, basename: str, body: CorrectionBody):
+    """Record a user correction for active learning.
+    
+    When a photographer manually changes a bucket during review, this endpoint
+    captures the frame's signals and the desired bucket to update the personal
+    preference model in real-time.
+    """
+    try:
+        job = Job.load(job_id)
+    except FileNotFoundError:
+        raise HTTPException(404, "job not found")
+    
+    # Find the frame by uid first, then basename
+    frame = next((f for f in job.frames if f.uid == basename), None)
+    if frame is None:
+        frame = next((f for f in job.frames if f.basename == basename), None)
+    if frame is None:
+        raise HTTPException(404, "frame not found")
+    
+    # Reconstruct FrameSignals from the stored data
+    from .detectors import FrameSignals, FaceObs
+    sig = FrameSignals(
+        quality_score=frame.quality_score or 0.5,
+        blink_flag=frame.blink_flag or False,
+        focus_flag=frame.focus_flag or False,
+        # We don't store full FaceObs in the job, but we have the scalar signals
+    )
+    # Populate scalar signals that are stored on the frame
+    for attr in ["phash", "exposure_ok", "composition", "expression", "n_faces",
+                 "sharpness", "sharp_norm", "eye_score", "face_prominence", "tone",
+                 "aesthetic", "iqa_score", "intent", "subject_sharpness",
+                 "creative_intent", "creative_score", "background_separation", "embrace",
+                 "moment", "moment_conf", "moment_weight", "moment_must_keep",
+                 "v_blur", "v_composition", "v_pose", "v_subject", "v_face_quality",
+                 "v_eye_open", "v_scene", "v_scene_conf", "v_event", "v_event_conf"]:
+        if hasattr(frame, attr):
+            setattr(sig, attr, getattr(frame, attr))
+    
+    record_correction(sig, body.bucket, frame.basename)
+    return {"ok": True, "corrections_pending": active_learning_stats().get("corrections_pending", 0)}
+
+
+@router.post("/{job_id}/active-learning/flush")
+def api_flush_active_learning(job_id: str):
+    """Force save the active learning model."""
+    flush_learner()
+    return {"ok": True, "stats": active_learning_stats()}
+
+
+@router.get("/{job_id}/active-learning/stats")
+def api_active_learning_stats(job_id: str):
+    """Get active learning statistics."""
+    return active_learning_stats()
+
+
+# --------------------------------------------------------------------------- #
+# Categorisation — read the labels, and flip bride/groom.
+#
+# The flip is the reason these live here rather than being folded into /cull: an
+# assignment made from attire cues can land wrong, and the user must be able to
+# correct it in one click. It re-resolves labels from state already on disk — no model
+# is loaded, no image is read, and no sidecar is rewritten.
+# --------------------------------------------------------------------------- #
+@router.get("/{job_id}/categories")
+def api_categories(job_id: str, event: Optional[str] = None,
+                   subject: Optional[str] = None):
+    """The job's category manifest, optionally filtered so the review UI can ask for
+    one bucket of the taxonomy instead of the whole job."""
+    try:
+        job = Job.load(job_id)
+    except Exception as e:
+        raise HTTPException(404, f"job not found: {e}")
+    manifest = getattr(job, "categories", None)
+    if not manifest:
+        raise HTTPException(409, "job has not been categorised — run /cull first")
+    frames = manifest.get("frames", [])
+    if event:
+        frames = [f for f in frames if event in (f.get("event"), f.get("event_leaf"))]
+    if subject:
+        frames = [f for f in frames if f.get("subject") == subject]
+    return {**manifest, "frames": frames, "n_matched": len(frames)}
+
+
+@router.get("/{job_id}/categories/taxonomy")
+def api_taxonomy():
+    """The taxonomy as loaded, so the UI builds its filters from the same data the
+    classifier used rather than a hardcoded copy that can drift."""
+    from .categorize.taxonomy import load
+    tax = load()
+    return {"version": tax.version, "source": tax.source,
+            "event": {k: {"label": c.label, "floor": c.floor,
+                          "principal_split": c.principal_split}
+                      for k, c in tax.event.items()},
+            "subject": {k: {"label": c.label, "floor": c.floor}
+                        for k, c in tax.subject.items()}}
+
+
+@router.post("/{job_id}/categories/swap-principals")
+def api_swap_principals(job_id: str):
+    """Flip bride/groom for the whole job. No re-inference, no sidecar rewrite."""
+    try:
+        job = Job.load(job_id)
+    except Exception as e:
+        raise HTTPException(404, f"job not found: {e}")
+    manifest = getattr(job, "categories", None)
+    if not manifest:
+        raise HTTPException(409, "job has not been categorised — run /cull first")
+
+    from .categorize import swap_principals
+    from .categorize.rehydrate import result_from_manifest
+
+    result = result_from_manifest(manifest)
+    swap_principals(result, job.frames)
+    job.categories = result.to_manifest()
+    job.save()
+    return {"job_id": job_id, "bride_role": result.identity.bride_role,
+            "groom_role": result.identity.groom_role,
+            "counts": result.counts()}
