@@ -585,7 +585,7 @@ def cull_job(job: Job, delivery_cap: Optional[int] = None, progress_cb=None,
     try:
         from .categorize import apply_labels, categorize_job, write_manifest
         _t0 = time.perf_counter()
-        cat = categorize_job(job.frames, signals)
+        cat = categorize_job(job.frames, signals, progress_cb=progress_cb)
         apply_labels(job.frames, cat)
         job.categories = cat.to_manifest()
         try:
@@ -597,8 +597,9 @@ def cull_job(job: Job, delivery_cap: Optional[int] = None, progress_cb=None,
         # run rather than assumed from a one-off benchmark.
         cull_elapsed = max(1e-9, (time.perf_counter() - _cull_t0) - cat_elapsed)
         share = cat_elapsed / cull_elapsed * 100.0
-        log.info("Job %s categorised in %.1fs (%.1f%% of the %.1fs cull) — %s",
-                 job.id, cat_elapsed, share, cull_elapsed, cat.counts()["event"])
+        log.info("Job %s categorised in %.1fs (%.1f%% of the %.1fs cull) — events %s",
+                 job.id, cat_elapsed, share, cull_elapsed,
+                 [(d["event"], d["photos"]) for d in cat.detected_events()])
         if share > 15.0:
             log.warning("Job %s: categorisation cost %.1f%% of cull time, over the 15%% "
                         "budget", job.id, share)

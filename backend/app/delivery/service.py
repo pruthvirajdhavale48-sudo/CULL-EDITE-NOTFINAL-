@@ -7,6 +7,7 @@ sidecars for already-cataloged photos.
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -14,8 +15,70 @@ from ..ingest.job_model import Job, JobState
 from ..presets import store as preset_store
 from .report import write_report
 from .xmp import write_sidecar
+from ..wb import resolver as wb_resolver
 
 log = logging.getLogger("cullandedit.delivery")
+
+
+class ProgressContext:
+    """Context manager for tracking delivery progress with the new contract."""
+    
+    def __init__(self, job: Job, progress_cb: Optional[Callable[[str, int, int, str], None]] = None):
+        self.job = job
+        self.progress_cb = progress_cb
+        self.total = len(job.frames)
+        self.processed = 0
+        self.started_at = time.time()
+        self.stage = "delivering"
+        self._last_save = 0.0
+        
+        # Initialize progress contract
+        self._update_contract()
+        
+    def _update_contract(self):
+        """Update the job's progress contract."""
+        self.job.progress = {
+            "stage": self.stage,
+            "processed": self.processed,
+            "total": self.total,
+            "current_label": getattr(self, 'current_label', None),
+            "started_at": self.started_at,
+            "state": "running"
+        }
+        self.job.save()
+        
+    def increment(self, label: Optional[str] = None):
+        """Increment processed count and update contract."""
+        self.processed += 1
+        if label:
+            self.current_label = label
+        self._update_contract()
+        
+    def set_stage(self, stage: str, label: Optional[str] = None):
+        self.stage = stage
+        if label:
+            self.current_label = label
+        self.job.progress = {
+            "stage": self.stage,
+            "processed": self.processed,
+            "total": len(self.job.frames),
+            "current_label": getattr(self, 'current_label', None),
+            "started_at": getattr(self, 'started_at', time.time()),
+            "state": "running"
+        }
+        self.job.save()
+        
+    def complete(self):
+        self.stage = "delivered"
+        self.job.progress = {
+            "stage": "delivered",
+            "processed": len(self.job.frames),
+            "total": len(self.job.frames),
+            "current_label": "Edits complete",
+            "started_at": getattr(self, 'started_at', time.time()),
+            "state": "done"
+        }
+        self.job.save()
 
 
 def deliver_job(job: Job, out_dir: Optional[str] = None, options: Optional[dict] = None,
@@ -58,6 +121,12 @@ def deliver_job(job: Job, out_dir: Optional[str] = None, options: Optional[dict]
             color_profile = preset.get("color_profile")
 
     total = len(job.frames)
+    
+    # Initialize progress context
+    ctx = ProgressContext(job)
+    ctx.total = len(job.frames)
+    ctx.current_label = "Starting edit pipeline..."
+    ctx._update_contract()
 
     # --- Layer-3 (subject region for masking, level angle + crop for straighten):
     # compute ONCE up front so BOTH the catalog write and the XMP fallback apply
@@ -75,19 +144,17 @@ def deliver_job(job: Job, out_dir: Optional[str] = None, options: Optional[dict]
         paths = [f.preview_path for f in job.frames]
 
         def _hl_tick(n, total_n, _r):
-            if progress_cb and (n % 25 == 0 or n == total_n):
-                progress_cb("highlights", n, total_n,
-                            f"Recovering highlights… ({n}/{total_n})")
+            if progress_cb and (n % 25 == 0 or n == total):
+                progress_cb("highlights", n, total_n, f"Recovering highlights… ({n}/{total_n})")
 
-        results = recover_batch(paths, hl_settings, progress_cb=_hl_tick)
+        results = recover_batch(paths, Settings=hl_settings, progress_cb=_hl_tick)
         touched = 0
         for f, r in zip(job.frames, results):
             if r.corrections:
                 f.layer3 = {**(f.layer3 or {}), "highlight_corrections": r.corrections}
                 touched += 1
             f.layer3 = {**(f.layer3 or {}), "highlights": r.as_dict()}
-        log.info("Job %s highlight recovery: %d/%d frames recovered",
-                 job.id, touched, len(results))
+        log.info("Job %s highlight recovery: %d/%d frames recovered", job.id, touched, len(results))
 
     want_ratio = crop_ratio in ("1:1", "4:5", "16:9", "5:4", "9:16")
     if masking or straighten or want_ratio:
@@ -125,9 +192,8 @@ def deliver_job(job: Job, out_dir: Optional[str] = None, options: Optional[dict]
 
             def _tick(n, total_n, _r):
                 done["n"] = n
-                if progress_cb and (n % 25 == 0 or n == total_n):
-                    progress_cb("straighten", n, total_n,
-                                f"Straightening… ({n}/{total_n})")
+                if progress_cb and (n % 25 == 0 or n == total):
+                    progress_cb("straighten", n, total_n, f"Straightening… ({n}/{total_n})")
 
             results = straighten_batch(paths, st, progress_cb=_tick)
             applied = 0
@@ -209,7 +275,8 @@ def deliver_job(job: Job, out_dir: Optional[str] = None, options: Optional[dict]
             catalog_path, job.frames, apply_groups=apply_groups,
             preset=preset, color_profile=color_profile,
             make_backup=bool(options.get("catalog_backup", True)),
-            progress_cb=progress_cb, step_name=step_name, clear_history=hide_history,
+            progress_cb=lambda n, total, msg: log.debug(f"Catalog write: {msg}"),
+            step_name=step_name, clear_history=hide_history,
             mask_intent=mask_intent, mask_intensity=mask_intensity, mask_type=mask_type,
             ai_profile=ai_on)
         catalog_ok = bool(catalog_report.get("ok") and catalog_report.get("updated", 0) > 0)
@@ -221,15 +288,34 @@ def deliver_job(job: Job, out_dir: Optional[str] = None, options: Optional[dict]
     target = Path(out_dir) if out_dir else None
     written = 0
     if not catalog_ok:
+        # Resolve WB + tone corrections for all frames (required for sidecar delivery)
+        wb_job = Job(id=f"wb_{job.id}", source_folder=job.source_folder, frames=job.frames)
+        wb_resolver.resolve_job(wb_job)
+        # Copy resolved values back to original frames
+        for i, f in enumerate(job.frames):
+            wb_frame = wb_job.frames[i]
+            f.develop = wb_frame.develop
+            f.auto_tone = wb_frame.auto_tone
+            f.resolved_temp = wb_frame.resolved_temp
+            f.resolved_tint = wb_frame.resolved_tint
+            f.resolved_exposure = wb_frame.resolved_exposure
+
         for f in job.frames:
+            # Per-image tone analysis is already baked into f.develop by resolver.
+            # Do NOT override with fixed values - let per-image analysis drive highlights/whites.
+            # Shadows/Blacks already have per-image analysis from shadow_black_predictor.
+            # Categorisation keywords ride in this ONE write, from the classification
+            # the cull pass already stored on the frame. `None` (categorisation off, or
+            # a frame it could not place) simply adds no keywords.
             write_sidecar(f, target, apply_groups=apply_groups,
                           preset=preset, straighten=straighten,
                           color_profile=color_profile, hide_history=hide_history,
                           masking=masking, mask_intent=mask_intent,
-                          mask_intensity=mask_intensity)
+                          mask_intensity=mask_intensity,
+                          labels=getattr(f, "categories", None))
             written += 1
             if progress_cb:
-                progress_cb("deliver", written, total, f"Applying edits… ({written}/{total})")
+                progress_cb("deliver", written, len(job.frames), f"Applying edits… ({written}/{len(job.frames)})")
 
     delivered = (catalog_report.get("updated", 0) if catalog_ok else written)
     report_path = write_report(job)

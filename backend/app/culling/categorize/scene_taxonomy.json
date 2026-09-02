@@ -1,134 +1,586 @@
 {
   "_comment": [
-    "Taxonomy for the categorisation stage. DATA, not code: adding a category here",
-    "requires no code change. Two orthogonal axes.",
+    "Categorisation taxonomy v2. DATA, not code: every category, prompt, floor and",
+    "preset lives here. Adding one requires no code change.",
     "",
-    "EVENT is decided per SEGMENT (a temporally contiguous run of frames) by a",
-    "confidence-weighted vote across that segment's frames. SUBJECT is decided per",
-    "FRAME from face count and identity.",
+    "FOUR LEVELS, per the spec: Event -> Scene -> Subject -> Photo Type.",
+    "  events      decided per SEGMENT (temporally contiguous run), then per frame",
+    "  scenes      decided per FRAME, but only among the scenes of its event",
+    "  subjects    decided per FRAME from face count, identity and PROMINENCE",
+    "  photo_types decided per FRAME from composition and posing",
     "",
-    "'prompts' are scored zero-shot against the frame's embedded preview. 'floor' is",
-    "that category's own confidence floor: below it the label is 'unsorted', which is a",
-    "first-class output and never an error.",
+    "Scoping scenes under their event is what keeps the confusable pairs apart: a",
+    "'bride haldi' prompt is only ever scored against a frame whose segment already",
+    "reads as haldi, so Bride Portrait vs Bride Haldi is decided by the event, not by",
+    "two prompts competing over one image.",
     "",
-    "'principal_split' names the composite labels an event resolves to when one",
-    "principal dominates the segment, e.g. haldi -> bride_haldi / groom_haldi.",
+    "MULTI-LABEL. A frame carries every label that clears its own floor, not one.",
     "",
-    "NOTE ON LOCATION: the spec asked for app/config/scene_taxonomy.json, but app/config",
-    "is a MODULE (app/config.py). Creating app/config/ would shadow it and break every",
-    "'from ..config import SETTINGS'. Override the path with CULLEDIT_SCENE_TAXONOMY."
+    "NOTE ON LOCATION: the spec asked for app/config/; app/config is a MODULE",
+    "(app/config.py) and a directory of that name would shadow it. Override with",
+    "CULLEDIT_SCENE_TAXONOMY."
   ],
-
-  "version": 1,
-
-  "event": {
-    "getting_ready": {
-      "label": "Getting Ready",
-      "floor": 0.22,
-      "prompts": [
-        "a bride getting ready with a makeup artist in a hotel room",
-        "a groom putting on his sherwani and turban before the wedding",
-        "hair and makeup preparation before a wedding"
-      ],
-      "principal_split": {"A": "bride_getting_ready", "B": "groom_getting_ready"}
-    },
-    "haldi": {
-      "label": "Haldi",
-      "floor": 0.24,
-      "prompts": [
-        "a haldi ceremony with yellow turmeric paste applied to the bride",
-        "a haldi ceremony with turmeric paste applied to the groom",
-        "friends and family smearing yellow turmeric on a person in marigold decor"
-      ],
-      "principal_split": {"A": "bride_haldi", "B": "groom_haldi"}
-    },
-    "mehndi": {
-      "label": "Mehndi",
-      "floor": 0.24,
-      "prompts": [
-        "a mehndi ceremony with henna being applied to hands",
-        "intricate henna designs on a bride's hands and arms",
-        "a mehndi party with green henna cones"
-      ],
-      "principal_split": {"A": "bride_mehndi", "B": "groom_mehndi"}
-    },
-    "baraat": {
-      "label": "Baraat",
-      "floor": 0.24,
-      "prompts": [
-        "a baraat wedding procession with a groom on a decorated horse",
-        "a wedding procession dancing in the street with a band and drums",
-        "a groom arriving in a procession surrounded by dancing relatives"
-      ],
-      "principal_split": null
-    },
-    "ceremony": {
-      "label": "Ceremony",
-      "floor": 0.22,
-      "prompts": [
-        "a wedding ceremony at a decorated mandap or altar",
-        "a couple exchanging garlands or rings at a wedding ceremony",
-        "a solemn wedding ceremony with seated guests watching"
-      ],
-      "principal_split": null
-    },
-    "rituals": {
-      "label": "Rituals",
-      "floor": 0.24,
-      "prompts": [
-        "a traditional wedding ritual with a sacred fire and a priest",
-        "religious wedding rituals with offerings and holy water",
-        "a couple performing pheras around a sacred fire"
-      ],
-      "principal_split": null
-    },
-    "portraits": {
-      "label": "Portraits",
-      "floor": 0.22,
-      "prompts": [
-        "a posed formal portrait of a well dressed person looking at the camera",
-        "a posed couple portrait against a clean background",
-        "a studio style portrait session with deliberate posing"
-      ],
-      "principal_split": null
-    },
-    "reception": {
-      "label": "Reception",
-      "floor": 0.22,
-      "prompts": [
-        "a wedding reception party with dancing and stage lighting",
-        "guests dining and toasting at a wedding reception",
-        "an evening reception with a decorated stage and a crowd"
-      ],
-      "principal_split": null
+  "version": 2,
+  "presets": {
+    "wedding": {
+      "label": "Wedding",
+      "events": [
+        "wedding",
+        "baraat",
+        "haldi",
+        "mehndi",
+        "reception",
+        "engagement",
+        "pre_wedding"
+      ]
     },
     "birthday": {
       "label": "Birthday",
-      "floor": 0.24,
-      "prompts": [
-        "a birthday celebration with a cake and candles",
-        "a birthday party with balloons and decorations",
-        "someone blowing out candles on a birthday cake"
-      ],
-      "principal_split": null
+      "events": [
+        "birthday"
+      ]
+    },
+    "corporate": {
+      "label": "Corporate Event",
+      "events": [
+        "corporate"
+      ]
+    },
+    "family": {
+      "label": "Family Event",
+      "events": [
+        "anniversary",
+        "baby_shower",
+        "maternity",
+        "party",
+        "festival"
+      ]
+    },
+    "engagement": {
+      "label": "Engagement",
+      "events": [
+        "engagement",
+        "pre_wedding"
+      ]
+    },
+    "custom": {
+      "label": "Custom",
+      "events": []
     }
   },
-
-  "subject": {
-    "bride_portrait": {"label": "Bride Portrait", "floor": 0.0},
-    "groom_portrait": {"label": "Groom Portrait", "floor": 0.0},
-    "couple":         {"label": "Couple",         "floor": 0.0},
-    "group_photo":    {"label": "Group Photo",    "floor": 0.0},
-    "family":         {"label": "Family",         "floor": 0.0},
-    "candid":         {"label": "Candid",         "floor": 0.0},
-    "detail":         {"label": "Detail",         "floor": 0.0}
+  "default_preset": "wedding",
+  "events": {
+    "wedding": {
+      "label": "Wedding",
+      "floor": 0.2,
+      "prompts": [
+        "an indian wedding ceremony at a decorated mandap",
+        "a wedding ceremony with a priest and a sacred fire",
+        "a bride and groom being married in front of seated guests"
+      ],
+      "scenes": {
+        "wedding_ceremony": {
+          "label": "Wedding Ceremony",
+          "floor": 0.2,
+          "prompts": [
+            "a wedding ceremony in progress at an altar or mandap"
+          ]
+        },
+        "wedding_rituals": {
+          "label": "Wedding Rituals",
+          "floor": 0.2,
+          "prompts": [
+            "a traditional wedding ritual with offerings and a priest"
+          ]
+        },
+        "mandap": {
+          "label": "Mandap",
+          "floor": 0.2,
+          "prompts": [
+            "a decorated wedding mandap canopy with flowers and pillars"
+          ]
+        },
+        "varmala": {
+          "label": "Varmala / Jaimala",
+          "floor": 0.2,
+          "prompts": [
+            "a bride and groom exchanging flower garlands"
+          ]
+        },
+        "pheras": {
+          "label": "Pheras",
+          "floor": 0.2,
+          "prompts": [
+            "a couple walking around a sacred fire during pheras"
+          ]
+        },
+        "sindoor": {
+          "label": "Sindoor / Mangalsutra",
+          "floor": 0.2,
+          "prompts": [
+            "a groom applying sindoor to a bride's hair parting or tying a mangalsutra"
+          ]
+        },
+        "wedding_details": {
+          "label": "Wedding Details",
+          "floor": 0.2,
+          "prompts": [
+            "a close up of wedding rings, invitations or jewellery"
+          ],
+          "subject": "detail"
+        },
+        "decorations": {
+          "label": "Decorations",
+          "floor": 0.2,
+          "prompts": [
+            "floral wedding decorations and drapes with no people"
+          ],
+          "subject": "decoration"
+        },
+        "venue": {
+          "label": "Venue",
+          "floor": 0.2,
+          "prompts": [
+            "a wide view of an empty decorated wedding venue"
+          ],
+          "subject": "venue"
+        },
+        "food": {
+          "label": "Food / Catering",
+          "floor": 0.2,
+          "prompts": [
+            "a wedding catering buffet with plated food"
+          ],
+          "subject": "object"
+        },
+        "wedding_exit": {
+          "label": "Wedding Exit",
+          "floor": 0.2,
+          "prompts": [
+            "a bride and groom departing through a crowd of guests throwing petals"
+          ]
+        }
+      }
+    },
+    "baraat": {
+      "label": "Baraat",
+      "floor": 0.22,
+      "prompts": [
+        "a baraat wedding procession dancing in the street with a band",
+        "a groom arriving in a procession surrounded by dancing relatives",
+        "a wedding procession with drums and fireworks at night"
+      ],
+      "scenes": {
+        "groom_entry": {
+          "label": "Groom Entry",
+          "floor": 0.2,
+          "prompts": [
+            "a groom making a grand entrance at a wedding procession"
+          ],
+          "subject": "groom"
+        },
+        "baraat_dance": {
+          "label": "Baraat Dance",
+          "floor": 0.2,
+          "prompts": [
+            "relatives dancing energetically in a wedding procession in the street"
+          ]
+        },
+        "groom_horse": {
+          "label": "Groom on Horse / Vehicle",
+          "floor": 0.2,
+          "prompts": [
+            "a groom seated on a decorated white horse or in a decorated car"
+          ],
+          "subject": "groom"
+        },
+        "baraat_guests": {
+          "label": "Baraat Guests",
+          "floor": 0.2,
+          "prompts": [
+            "a crowd of guests walking in a wedding procession"
+          ],
+          "subject": "group"
+        },
+        "baraat_candid": {
+          "label": "Baraat Candid",
+          "floor": 0.2,
+          "prompts": [
+            "unposed candid moments during a wedding procession"
+          ]
+        }
+      }
+    },
+    "haldi": {
+      "label": "Haldi",
+      "floor": 0.22,
+      "prompts": [
+        "a haldi ceremony with yellow turmeric paste applied to a person",
+        "friends smearing yellow turmeric on a bride or groom in marigold decor",
+        "a person covered in yellow turmeric paste at a pre wedding ritual"
+      ],
+      "scenes": {
+        "bride_haldi": {
+          "label": "Bride Haldi",
+          "floor": 0.2,
+          "prompts": [
+            "a bride covered in yellow turmeric paste at her haldi"
+          ],
+          "subject": "bride"
+        },
+        "groom_haldi": {
+          "label": "Groom Haldi",
+          "floor": 0.2,
+          "prompts": [
+            "a groom covered in yellow turmeric paste at his haldi"
+          ],
+          "subject": "groom"
+        },
+        "haldi_ceremony": {
+          "label": "Haldi Ceremony",
+          "floor": 0.2,
+          "prompts": [
+            "a haldi ceremony in progress with turmeric being applied"
+          ]
+        },
+        "haldi_rituals": {
+          "label": "Haldi Rituals",
+          "floor": 0.2,
+          "prompts": [
+            "ritual elements of a haldi such as turmeric bowls and blessings"
+          ]
+        },
+        "haldi_candid": {
+          "label": "Haldi Candid",
+          "floor": 0.2,
+          "prompts": [
+            "unposed laughing candid moments at a haldi ceremony"
+          ]
+        },
+        "haldi_group": {
+          "label": "Haldi Group Photos",
+          "floor": 0.2,
+          "prompts": [
+            "a posed group photo of people covered in turmeric at a haldi"
+          ],
+          "subject": "group"
+        },
+        "haldi_decorations": {
+          "label": "Haldi Decorations",
+          "floor": 0.2,
+          "prompts": [
+            "yellow and marigold haldi decorations with no people"
+          ],
+          "subject": "decoration"
+        }
+      }
+    },
+    "mehndi": {
+      "label": "Mehndi",
+      "floor": 0.22,
+      "prompts": [
+        "a mehndi ceremony with henna being applied to hands",
+        "intricate dark henna designs on a bride's hands and arms",
+        "a mehndi party with green henna cones and colourful decor"
+      ],
+      "scenes": {
+        "bride_mehndi": {
+          "label": "Bride Mehndi",
+          "floor": 0.2,
+          "prompts": [
+            "a bride having henna applied to her hands at her mehndi"
+          ],
+          "subject": "bride"
+        },
+        "mehndi_ceremony": {
+          "label": "Mehndi Ceremony",
+          "floor": 0.2,
+          "prompts": [
+            "a mehndi ceremony in progress with henna artists working"
+          ]
+        },
+        "mehndi_candid": {
+          "label": "Mehndi Candid",
+          "floor": 0.2,
+          "prompts": [
+            "unposed candid moments at a mehndi celebration"
+          ]
+        },
+        "mehndi_group": {
+          "label": "Mehndi Group Photos",
+          "floor": 0.2,
+          "prompts": [
+            "a posed group photo at a mehndi ceremony"
+          ],
+          "subject": "group"
+        },
+        "mehndi_details": {
+          "label": "Mehndi Details",
+          "floor": 0.2,
+          "prompts": [
+            "a close up of finished henna patterns on hands"
+          ],
+          "subject": "detail"
+        },
+        "mehndi_decorations": {
+          "label": "Mehndi Decorations",
+          "floor": 0.2,
+          "prompts": [
+            "colourful mehndi decorations and umbrellas with no people"
+          ],
+          "subject": "decoration"
+        }
+      }
+    },
+    "reception": {
+      "label": "Reception",
+      "floor": 0.2,
+      "prompts": [
+        "a wedding reception party with stage lighting and dancing",
+        "guests dining and toasting at an evening wedding reception",
+        "a couple on a decorated reception stage greeting guests"
+      ],
+      "scenes": {
+        "reception_stage": {
+          "label": "Reception Stage",
+          "floor": 0.2,
+          "prompts": [
+            "a decorated reception stage with lighting"
+          ]
+        },
+        "reception_couple": {
+          "label": "Reception Couple Portraits",
+          "floor": 0.2,
+          "prompts": [
+            "a bride and groom posing together on a reception stage"
+          ],
+          "subject": "couple"
+        },
+        "reception_family": {
+          "label": "Reception Family Photos",
+          "floor": 0.2,
+          "prompts": [
+            "a family posing with the couple at a reception"
+          ],
+          "subject": "family"
+        },
+        "reception_group": {
+          "label": "Reception Group Photos",
+          "floor": 0.2,
+          "prompts": [
+            "a large posed group photo at a wedding reception"
+          ],
+          "subject": "group"
+        },
+        "reception_candid": {
+          "label": "Reception Candid",
+          "floor": 0.2,
+          "prompts": [
+            "unposed candid moments at an evening reception"
+          ]
+        },
+        "reception_details": {
+          "label": "Reception Details",
+          "floor": 0.2,
+          "prompts": [
+            "close up details of reception table settings and centrepieces"
+          ],
+          "subject": "detail"
+        }
+      }
+    },
+    "engagement": {
+      "label": "Engagement",
+      "floor": 0.24,
+      "prompts": [
+        "an engagement ring ceremony with a couple exchanging rings"
+      ]
+    },
+    "pre_wedding": {
+      "label": "Pre-Wedding",
+      "floor": 0.24,
+      "prompts": [
+        "a styled pre wedding couple photoshoot outdoors on location"
+      ]
+    },
+    "birthday": {
+      "label": "Birthday Celebration",
+      "floor": 0.24,
+      "prompts": [
+        "a birthday celebration with a cake and lit candles",
+        "a birthday party with balloons and colourful decorations"
+      ],
+      "scenes": {
+        "cake_cutting": {
+          "label": "Cake Cutting",
+          "floor": 0.2,
+          "prompts": [
+            "someone cutting a birthday cake surrounded by people"
+          ]
+        },
+        "birthday_portraits": {
+          "label": "Birthday Portraits",
+          "floor": 0.2,
+          "prompts": [
+            "a portrait of the birthday person at their party"
+          ],
+          "subject": "guest"
+        },
+        "birthday_group": {
+          "label": "Birthday Group Photos",
+          "floor": 0.2,
+          "prompts": [
+            "a posed group photo at a birthday party"
+          ],
+          "subject": "group"
+        },
+        "birthday_decor": {
+          "label": "Decorations",
+          "floor": 0.2,
+          "prompts": [
+            "birthday balloons and party decorations with no people"
+          ],
+          "subject": "decoration"
+        }
+      }
+    },
+    "maternity": {
+      "label": "Maternity",
+      "floor": 0.26,
+      "prompts": [
+        "a maternity photoshoot of a pregnant woman"
+      ]
+    },
+    "baby_shower": {
+      "label": "Baby Shower",
+      "floor": 0.26,
+      "prompts": [
+        "a baby shower celebration with pastel decorations"
+      ]
+    },
+    "anniversary": {
+      "label": "Anniversary",
+      "floor": 0.26,
+      "prompts": [
+        "an anniversary celebration for a couple with a cake"
+      ]
+    },
+    "party": {
+      "label": "Party",
+      "floor": 0.26,
+      "prompts": [
+        "a social party with people dancing and drinks"
+      ]
+    },
+    "corporate": {
+      "label": "Corporate Event",
+      "floor": 0.26,
+      "prompts": [
+        "a corporate conference with a speaker on stage and an audience"
+      ]
+    },
+    "festival": {
+      "label": "Festival",
+      "floor": 0.26,
+      "prompts": [
+        "a religious festival celebration with crowds and lights"
+      ]
+    },
+    "other": {
+      "label": "Other Event",
+      "floor": 0.9,
+      "prompts": [
+        "an unidentified event"
+      ]
+    }
   },
-
+  "photo_types": {
+    "portrait": {
+      "label": "Portrait",
+      "floor": 0.0
+    },
+    "couple": {
+      "label": "Couple",
+      "floor": 0.0
+    },
+    "group": {
+      "label": "Group",
+      "floor": 0.0
+    },
+    "family": {
+      "label": "Family",
+      "floor": 0.0
+    },
+    "candid": {
+      "label": "Candid",
+      "floor": 0.0
+    },
+    "detail": {
+      "label": "Detail",
+      "floor": 0.0
+    },
+    "decoration": {
+      "label": "Decoration",
+      "floor": 0.0
+    },
+    "venue": {
+      "label": "Landscape / Venue",
+      "floor": 0.0
+    },
+    "food": {
+      "label": "Food",
+      "floor": 0.0
+    },
+    "emotional": {
+      "label": "Emotional Moments",
+      "floor": 0.3,
+      "prompts": [
+        "people crying or embracing emotionally at a wedding"
+      ]
+    }
+  },
+  "subjects": {
+    "bride": {
+      "label": "Bride Portraits"
+    },
+    "groom": {
+      "label": "Groom Portraits"
+    },
+    "couple": {
+      "label": "Bride & Groom"
+    },
+    "family": {
+      "label": "Family Photos"
+    },
+    "group": {
+      "label": "Group Photos"
+    },
+    "friends": {
+      "label": "Friends"
+    },
+    "guest": {
+      "label": "Guest Photos"
+    },
+    "ceremony": {
+      "label": "Wedding Ceremony"
+    },
+    "decoration": {
+      "label": "Decorations"
+    },
+    "venue": {
+      "label": "Venue"
+    },
+    "object": {
+      "label": "Wedding Details"
+    },
+    "unknown": {
+      "label": "Unknown / Unclassified"
+    }
+  },
   "principal_cues": {
     "_comment": [
-      "Decides WHICH principal is the bride and which is the groom, from the frames",
-      "where each appears ALONE. Scored the same zero-shot way. Deliberately attire and",
-      "context cues, never face-based gender inference."
+      "Decides WHICH principal is the bride, from frames where each appears",
+      "ALONE. Attire and context cues, never face-based gender inference."
     ],
     "A": [
       "a bride in a red or pink lehenga with heavy gold jewellery and a dupatta",
@@ -139,16 +591,40 @@
       "a man in a formal wedding suit or kurta with a stole"
     ]
   },
-
+  "thresholds": {
+    "_comment": [
+      "Spec section 7. Overridable per project from settings.",
+      "high -> assign; medium -> assign but flag uncertain; below low -> drop."
+    ],
+    "high": 0.85,
+    "medium": 0.65,
+    "low": 0.65
+  },
+  "context": {
+    "_comment": [
+      "Spec section 5. final = visual*(1-w) + context*w, w = context_weight.",
+      "Context NEVER assigns a label on its own: a frame whose own visual score",
+      "is below `min_visual` cannot be pulled over the line by its neighbours."
+    ],
+    "context_weight": 0.35,
+    "min_visual": 0.1,
+    "neighbours": 4
+  },
   "segmentation": {
     "gap_multiplier": 6.0,
     "min_gap_seconds": 1200,
     "min_segment_frames": 3
   },
-
-  "group_photo": {
-    "_comment": "The >=5-face posed/candid split. All three must hold for 'posed'.",
-    "min_faces": 5,
+  "prominence": {
+    "_comment": [
+      "Spec sections 13/14. A face must be a real subject, not a bystander.",
+      "primary_min_area  - a face smaller than this is never the primary subject",
+      "dominance_ratio   - the largest face must be this many times the next",
+      "                    largest to be THE primary subject on its own"
+    ],
+    "primary_min_area": 0.02,
+    "dominance_ratio": 1.6,
+    "group_min_faces": 5,
     "min_frontality": 0.55,
     "min_sharpness_pct": 0.45
   }

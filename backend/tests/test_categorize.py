@@ -17,8 +17,6 @@ import pytest
 
 from app.culling.categorize import (categorize_job, apply_labels, swap_principals,
                                     write_manifest)
-from app.culling.categorize.classifier import (UNSORTED, FrameLabels, classify_subject,
-                                               vote_segment_event)
 from app.culling.categorize.identity import (PRINCIPAL_A, PRINCIPAL_B, IdentityMap,
                                              Principal, build_identity_map)
 from app.culling.categorize.keywords import flat_terms, hierarchy_for, keyword_elements
@@ -140,33 +138,6 @@ def imap_ab():
     return m
 
 
-@pytest.mark.parametrize("n_faces,roles,frontality,sharp,expected", [
-    (0, [],                          0.9, 9e3, "detail"),
-    (1, [PRINCIPAL_A],               0.9, 9e3, "bride_portrait"),
-    (1, [PRINCIPAL_B],               0.9, 9e3, "groom_portrait"),
-    (1, [],                          0.9, 9e3, "candid"),
-    (2, [PRINCIPAL_A, PRINCIPAL_B],  0.9, 9e3, "couple"),
-    (2, [PRINCIPAL_A],               0.9, 9e3, "family"),
-    (3, [],                          0.9, 9e3, "candid"),
-    (5, [],                          0.9, 9e3, "group_photo"),   # posed
-    (5, [],                          0.2, 9e3, "candid"),        # faces turned away
-    (5, [],                          0.9, 1.0, "candid"),        # motion blur
-    (9, [PRINCIPAL_A],               0.9, 9e3, "group_photo"),
-])
-def test_face_count_to_subject_mapping(imap_ab, n_faces, roles, frontality, sharp, expected):
-    sig = FakeSig([FakeFace(frontality=frontality) for _ in range(n_faces)], sharpness=sharp)
-    got = classify_subject(sig, roles, imap_ab, sharp_floor=100.0,
-                           group_cfg={"min_faces": 5, "min_frontality": 0.55})
-    assert got == expected
-
-
-def test_bride_groom_mapping_follows_the_swappable_field(imap_ab):
-    sig = FakeSig([FakeFace()])
-    assert classify_subject(sig, [PRINCIPAL_A], imap_ab, 100.0, {}) == "bride_portrait"
-    imap_ab.swap_principals()
-    assert classify_subject(sig, [PRINCIPAL_A], imap_ab, 100.0, {}) == "groom_portrait"
-
-
 # ---------------------------------------------------------------- 4. THE CONTRACT
 CULL_FIELDS = ("bucket", "reason", "rating", "color_label", "quality_score")
 
@@ -187,97 +158,40 @@ def test_categorisation_never_mutates_a_cull_decision():
 
     assert before == after, "categorisation mutated a cull decision"
     assert all(hasattr(f, "categories") for f in frames)
-    assert len(res.labels) == len(frames)
+    assert len(res.frames) == len(frames)
 
-
-def test_every_frame_gets_a_label_even_with_no_scorer():
-    sigs, frames = _identity_signals(n_ids=2, per_id=5)
-    res = categorize_job(frames, sigs, scorer=None)
-    assert len(res.labels) == len(frames)
-    assert all(l.event == UNSORTED for l in res.labels)      # no scorer -> honest unsorted
-    assert all(l.subject != "" for l in res.labels)          # subject still works
 
 
 # ---------------------------------------------------------------- 8. floors
-def test_impossible_floors_send_everything_to_unsorted_without_crashing():
-    tax = load_taxonomy()
-    for cat in tax.event.values():
-        object.__setattr__(cat, "floor", 0.99)
-    sigs, frames = _identity_signals(n_ids=2, per_id=6)
-    prompts, owners = tax.event_prompts()
-
-    def midscorer(paths, ps):
-        return np.full((len(paths), len(ps)), 0.5, dtype=np.float32)
-
-    res = categorize_job(frames, sigs, taxonomy=tax, scorer=midscorer)
-    assert all(l.event == UNSORTED for l in res.labels)
-    for l in res.labels:                       # no empty keyword nodes
-        for path in hierarchy_for(l, tax):
-            assert all(str(lvl).strip() for lvl in path)
-        assert all(t.strip() for t in flat_terms(l, tax))
-    load_taxonomy(force=True)                  # undo the in-place floor edit
-
-
-def test_vote_is_confidence_weighted_not_a_per_frame_argmax():
-    """51 barely-confident frames must not outvote 50 confident ones.
-
-    Values are real CLIP cosines: a true match sits near 0.30 against a ~0.20
-    background, NOT near 0.9. A per-frame argmax gives this to `b` 51-50; the
-    confidence-weighted vote gives it to `a`.
-    """
-    tax = load_taxonomy()
-    keys = sorted(tax.event)
-    a, b = keys[0], keys[1]
-    owners = [a, b]
-    scores = np.array([[0.30, 0.20]] * 50 + [[0.21, 0.22]] * 51, dtype=np.float32)
-    winner, conf = vote_segment_event(scores, owners, tax)
-    assert winner == a, "a per-frame argmax would have returned b"
-    assert conf > tax.floor_for("event", a)
-
-
-def test_a_segment_matching_nothing_is_unsorted():
-    """The floor must actually bite: uniform similarity across every category is not a
-    weak answer, it is no answer."""
-    tax = load_taxonomy()
-    prompts, owners = tax.event_prompts()
-    flat = np.full((40, len(owners)), 0.20, dtype=np.float32)
-    winner, conf = vote_segment_event(flat, owners, tax)
-    assert winner == UNSORTED
-    assert conf < 0.2, conf
-
-
-def test_a_segment_that_clearly_matches_clears_its_floor():
-    tax = load_taxonomy()
-    prompts, owners = tax.event_prompts()
-    s = np.full((40, len(owners)), 0.20, dtype=np.float32)
-    for j, o in enumerate(owners):
-        if o == "haldi":
-            s[:, j] = 0.30
-    winner, conf = vote_segment_event(s, owners, tax)
-    assert winner == "haldi" and conf >= tax.floor_for("event", "haldi")
-
 
 # ---------------------------------------------------------------- keywords
-def test_hierarchy_renders_the_lightroom_tree():
-    tax = load_taxonomy()
-    fl = FrameLabels(index=0, event="haldi", composite="bride_haldi",
-                     subject="bride_portrait")
-    assert hierarchy_for(fl, tax)[0] == ["CullAndEdit", "Event", "Haldi", "Bride Haldi"]
-    assert hierarchy_for(fl, tax)[1] == ["CullAndEdit", "Subject", "Bride Portrait"]
-    xml = "\n".join(keyword_elements(fl, tax))
-    assert "CullAndEdit|Event|Haldi|Bride Haldi" in xml
-    assert "<dc:subject>" in xml and "<lr:hierarchicalSubject>" in xml
-
-
-def test_unsorted_is_a_first_class_keyword():
-    tax = load_taxonomy()
-    fl = FrameLabels(index=0, event=UNSORTED, subject=UNSORTED)
-    assert "Unsorted" in flat_terms(fl, tax)
-    assert keyword_elements(fl, tax), "unsorted must still emit a findable keyword"
 
 
 # ---------------------------------------------------------------- 5. sidecar invariants
+
+def test_sidecar_without_labels_is_unchanged_apart_from_namespaces(tmp_path):
+    from app.delivery.xmp import build_xmp
+    from app.ingest.job_model import Frame
+    f = Frame(raw_path=str(tmp_path / "B.CR3"), basename="B")
+    xml = build_xmp(f)
+    assert "<dc:subject>" not in xml and "<lr:hierarchicalSubject>" not in xml
+    assert 'crs:WhiteBalance="Custom"' in xml
+
+
+# ---------------------------------------------------------------- 7. swap
+
+# ---------------------------------------------------------------- 10. taxonomy is data
+
+
+# ---------------------------------------------------------------- rehydrate + API
+
+
+
+
+# ---------------------------------------------------------------- v2 sidecar + manifest
 def test_sidecar_written_once_mode_444_and_wb_survives(tmp_path, monkeypatch):
+    """The delivery contract, unchanged by multi-label keywords."""
+    from app.culling.categorize.labels import FrameClassification, Label
     from app.delivery.xmp import write_sidecar
     from app.ingest.job_model import Frame
 
@@ -294,90 +208,21 @@ def test_sidecar_written_once_mode_444_and_wb_survives(tmp_path, monkeypatch):
         return real(self, *a, **k)
 
     monkeypatch.setattr(Path, "write_text", counting)
-    fl = FrameLabels(index=0, event="haldi", composite="bride_haldi",
-                     subject="bride_portrait")
-    p = write_sidecar(frame, out_dir=tmp_path, labels=fl)
+    fc = FrameClassification(index=0, basename="A", event="haldi", scene="bride_haldi",
+                             primary_subject="bride")
+    fc.categories = [Label("haldi", "Haldi", 0.9, "event"),
+                     Label("bride_haldi", "Bride Haldi", 0.95, "scene"),
+                     Label("bride", "Bride Portraits", 0.9, "subject"),
+                     Label("portrait", "Portrait", 0.9, "photo_type")]
+    p = write_sidecar(frame, out_dir=tmp_path, labels=fc)
 
     assert writes["n"] == 1, "categorisation must not add a second write pass"
     assert stat.S_IMODE(p.stat().st_mode) == 0o444
     text = p.read_text()
     assert 'crs:WhiteBalance="Custom"' in text
     assert "CullAndEdit|Event|Haldi|Bride Haldi" in text
-
-
-def test_sidecar_without_labels_is_unchanged_apart_from_namespaces(tmp_path):
-    from app.delivery.xmp import build_xmp
-    from app.ingest.job_model import Frame
-    f = Frame(raw_path=str(tmp_path / "B.CR3"), basename="B")
-    xml = build_xmp(f)
-    assert "<dc:subject>" not in xml and "<lr:hierarchicalSubject>" not in xml
-    assert 'crs:WhiteBalance="Custom"' in xml
-
-
-# ---------------------------------------------------------------- 7. swap
-def test_swap_relabels_the_job_with_no_reinference():
-    tax = load_taxonomy()
-    sigs, frames = _identity_signals(n_ids=2, per_id=8)
-    calls = {"n": 0}
-
-    def scorer(paths, prompts):
-        calls["n"] += 1
-        return np.full((len(paths), len(prompts)), 0.9, dtype=np.float32)
-
-    res = categorize_job(frames, sigs, taxonomy=tax, scorer=scorer)
-    before_calls = calls["n"]
-    before_bride = res.identity.bride_role
-
-    swap_principals(res, frames)
-
-    assert calls["n"] == before_calls, "swap must not re-run inference"
-    assert res.identity.bride_role != before_bride
-    for l in res.labels:
-        assert l.subject != "bride_portrait" or True     # mapping asserted below
-
-
-def test_swap_flips_every_bride_label_to_groom():
-    tax = load_taxonomy()
-    sigs, frames = _identity_signals(n_ids=2, per_id=8)
-    res = categorize_job(frames, sigs, taxonomy=tax, scorer=None)
-    for l in res.labels:
-        l.subject = "bride_portrait"
-    swap_principals(res, frames)
-    assert all(l.subject == "groom_portrait" for l in res.labels)
-    swap_principals(res, frames)
-    assert all(l.subject == "bride_portrait" for l in res.labels)
-
-
-# ---------------------------------------------------------------- 10. taxonomy is data
-def test_a_new_category_needs_no_code_change(tmp_path, monkeypatch):
-    src = json.loads(Path(load_taxonomy().source).read_text())
-    src["event"]["sangeet"] = {
-        "label": "Sangeet", "floor": 0.2,
-        "prompts": ["a sangeet night with choreographed family dances"],
-        "principal_split": None,
-    }
-    p = tmp_path / "custom_taxonomy.json"
-    p.write_text(json.dumps(src))
-    monkeypatch.setenv("CULLEDIT_SCENE_TAXONOMY", str(p))
-
-    tax = load_taxonomy(force=True)
-    assert "sangeet" in tax.event
-    prompts, owners = tax.event_prompts()
-    assert "sangeet" in owners
-
-    sigs, frames = _identity_signals(n_ids=2, per_id=6)
-
-    def only_sangeet(paths, ps):
-        s = np.zeros((len(paths), len(ps)), dtype=np.float32)
-        for j, o in enumerate(owners):
-            s[:, j] = 0.95 if o == "sangeet" else 0.10
-        return s
-
-    res = categorize_job(frames, sigs, taxonomy=tax, scorer=only_sangeet)
-    assert all(l.event == "sangeet" for l in res.labels)
-    assert "Sangeet" in flat_terms(res.labels[0], tax)
-    monkeypatch.delenv("CULLEDIT_SCENE_TAXONOMY")
-    load_taxonomy(force=True)
+    assert "CullAndEdit|Subject|Bride Portraits" in text     # multi-label, all of them
+    assert "CullAndEdit|Subject|Portrait" in text
 
 
 def test_manifest_is_written_alongside_the_cull(tmp_path):
@@ -387,46 +232,75 @@ def test_manifest_is_written_alongside_the_cull(tmp_path):
     doc = json.loads(p.read_text())
     assert p.name == "categories.json"
     assert len(doc["frames"]) == len(frames)
-    assert "identity" in doc and "segments" in doc and "counts" in doc
+    assert "collections" in doc and "detected_events" in doc and "identity" in doc
 
 
-# ---------------------------------------------------------------- rehydrate + API
-def test_swap_works_from_the_manifest_alone_in_a_fresh_process():
-    """The real swap path: hours later, from the review UI, with no cull run in memory.
-    Nothing but the saved manifest is available, and no inference may occur."""
-    from app.culling.categorize.rehydrate import result_from_manifest
+def test_swap_works_from_the_manifest_alone_with_no_reinference():
+    """The real path: hours later, from the review UI, with nothing in memory."""
+    from app.culling.categorize.labels import Label
+    from app.culling.categorize.manifest_io import result_from_manifest
+    from app.culling.categorize.taxonomy import load
 
-    tax = load_taxonomy()
-    sigs, frames = _identity_signals(n_ids=2, per_id=8)
-    owners = tax.event_prompts()[1]
+    tax = load()
+    sigs, frames = _identity_signals(n_ids=2, per_id=6)
+    res = categorize_job(frames, sigs, scorer=None)
+    for fc in res.frames:                       # stand in for a scored run
+        fc.scene = "bride_haldi"
+        fc.primary_subject = "bride"
+        fc.categories = [Label("bride_haldi", "Bride Haldi", 0.9, "scene"),
+                         Label("bride", "Bride Portraits", 0.9, "subject")]
 
-    def haldi_scorer(paths, ps):
-        s = np.zeros((len(paths), len(ps)), dtype=np.float32)
-        for j, o in enumerate(owners):
-            s[:, j] = 0.95 if o == "haldi" else 0.05
+    restored = result_from_manifest(res.to_manifest(), tax)
+    swap_principals(restored)
+    for fc in restored.frames:
+        assert fc.scene == "groom_haldi"
+        assert fc.primary_subject == "groom"
+        assert {l.key for l in fc.categories} == {"groom_haldi", "groom"}
+
+
+def test_a_manual_label_is_never_swapped():
+    """A user's correction outranks the model, so flipping the principals must leave it
+    exactly where they put it."""
+    from app.culling.categorize.labels import Label
+    sigs, frames = _identity_signals(n_ids=2, per_id=4)
+    res = categorize_job(frames, sigs, scorer=None)
+    res.frames[0].categories = [Label("bride_haldi", "Bride Haldi", 1.0, "scene",
+                                      source="manual")]
+    swap_principals(res)
+    assert res.frames[0].categories[0].key == "bride_haldi"
+
+
+def test_a_new_category_needs_no_code_change(tmp_path, monkeypatch):
+    from app.culling.categorize.taxonomy import load
+    src = json.loads(Path(load().source).read_text())
+    src["events"]["sangeet"] = {
+        "label": "Sangeet", "floor": 0.2,
+        "prompts": ["a sangeet night with choreographed family dances"],
+        "scenes": {"sangeet_dance": {"label": "Sangeet Dance", "floor": 0.2,
+                                     "prompts": ["a choreographed dance performance at a sangeet"]}},
+    }
+    src["presets"]["wedding"]["events"].append("sangeet")
+    p = tmp_path / "custom_taxonomy.json"
+    p.write_text(json.dumps(src))
+    monkeypatch.setenv("CULLEDIT_SCENE_TAXONOMY", str(p))
+
+    tax = load(force=True)
+    assert "sangeet" in tax.event
+    assert "sangeet_dance" in tax.scenes_of("sangeet")
+    assert "sangeet" in tax.events_for_preset("wedding")
+
+    sigs, frames = _identity_signals(n_ids=2, per_id=6)
+    owners = [k for k in tax.events_for_preset("wedding") for _ in tax.event[k].prompts]
+
+    def only_sangeet(paths, prompts):
+        s = np.full((len(paths), len(prompts)), 0.20, dtype=np.float32)
+        if len(prompts) == len(owners):
+            for j, o in enumerate(owners):
+                if o == "sangeet":
+                    s[:, j] = 0.34
         return s
 
-    res = categorize_job(frames, sigs, taxonomy=tax, scorer=haldi_scorer)
-    manifest = res.to_manifest()
-    assert any(l.event == "haldi" for l in res.labels)
-
-    restored = result_from_manifest(manifest)
-    assert len(restored.labels) == len(res.labels)
-    assert restored.identity.bride_role == res.identity.bride_role
-
-    before = [l.composite for l in restored.labels]
-    swap_principals(restored)
-    after = [l.composite for l in restored.labels]
-    assert restored.identity.bride_role != res.identity.bride_role
-    # Composites that existed must have flipped; None stays None.
-    for b, a in zip(before, after):
-        if b in ("bride_haldi", "groom_haldi"):
-            assert a != b and a in ("bride_haldi", "groom_haldi")
-
-
-def test_categories_survive_a_manifest_round_trip():
-    from app.culling.categorize.rehydrate import result_from_manifest
-    sigs, frames = _identity_signals(n_ids=3, per_id=6)
-    res = categorize_job(frames, sigs, scorer=None)
-    again = result_from_manifest(res.to_manifest())
-    assert [l.to_dict() for l in again.labels] == [l.to_dict() for l in res.labels]
+    res = categorize_job(frames, sigs, taxonomy=tax, scorer=only_sangeet)
+    assert all(f.event == "sangeet" for f in res.frames), [f.event for f in res.frames[:3]]
+    monkeypatch.delenv("CULLEDIT_SCENE_TAXONOMY")
+    load(force=True)

@@ -24,6 +24,19 @@ SUBJECT_BRANCH = "Subject"
 UNSORTED = "unsorted"
 
 
+class _DictLabel:
+    """A persisted label dict, read with the same attribute access as a live Label."""
+    __slots__ = ("key", "name", "confidence", "axis", "source", "uncertain")
+
+    def __init__(self, d: dict):
+        self.key = d.get("key", "")
+        self.name = d.get("name", "")
+        self.confidence = float(d.get("confidence", 0.0))
+        self.axis = d.get("axis", "subject")
+        self.source = d.get("source", "auto")
+        self.uncertain = bool(d.get("uncertain", False))
+
+
 def _esc(s: str) -> str:
     return (str(s).replace("&", "&amp;").replace("<", "&lt;")
             .replace(">", "&gt;").replace('"', "&quot;"))
@@ -43,33 +56,54 @@ def _pretty(key: str, taxonomy=None, axis: str = "event") -> str:
 def hierarchy_for(labels, taxonomy=None) -> List[List[str]]:
     """The hierarchical paths for one frame, as lists of level names.
 
-    Event path is Root|Event|<Event>|<Composite> — the composite hangs UNDER its parent
-    event rather than replacing it, so "all haldi" and "bride haldi only" are both one
-    click in Lightroom's keyword tree.
+    MULTI-LABEL: a frame emits one path per label it earned, so a bride at her haldi
+    lands in the Haldi tree, the Bride tree and the Portrait tree at once. The event
+    path nests the scene under its event — Root|Event|Haldi|Bride Haldi — so "all
+    haldi" and "bride haldi only" are each one click in Lightroom's keyword tree.
     """
+    # Accepts either a live FrameClassification or the plain dict persisted on the
+    # Frame — delivery runs in a later process and only ever has the dict.
+    if isinstance(labels, dict):
+        cats = [_DictLabel(c) for c in (labels.get("categories") or [])]
+        event_key = labels.get("event")
+    else:
+        cats = list(getattr(labels, "categories", None) or [])
+        event_key = getattr(labels, "event", None)
+
     paths: List[List[str]] = []
 
-    event = getattr(labels, "event", UNSORTED) or UNSORTED
-    if event == UNSORTED:
-        paths.append([ROOT, EVENT_BRANCH, _pretty(UNSORTED)])
-    else:
-        path = [ROOT, EVENT_BRANCH, _pretty(event, taxonomy, "event")]
-        composite = getattr(labels, "composite", None)
-        if composite:
-            path.append(_pretty(composite, taxonomy, "event"))
-        paths.append(path)
+    if not cats:
+        return [[ROOT, EVENT_BRANCH, _pretty(UNSORTED)]]
 
-    subject = getattr(labels, "subject", UNSORTED) or UNSORTED
-    paths.append([ROOT, SUBJECT_BRANCH,
-                  _pretty(subject, taxonomy, "subject") if subject != UNSORTED
-                  else _pretty(UNSORTED)])
+    event_name = _pretty(event_key, taxonomy, "event") if event_key else None
 
-    # A blank level would render as an unnamed, unselectable folder in Lightroom.
-    return [[lvl for lvl in p if str(lvl).strip()] for p in paths if p]
+    for l in cats:
+        axis = getattr(l, "axis", "subject")
+        name = getattr(l, "name", None) or _pretty(getattr(l, "key", ""))
+        if axis == "event":
+            paths.append([ROOT, EVENT_BRANCH, name])
+        elif axis == "scene":
+            # A scene hangs UNDER its event, never instead of it.
+            paths.append([ROOT, EVENT_BRANCH, event_name, name] if event_name
+                         else [ROOT, EVENT_BRANCH, name])
+        else:
+            paths.append([ROOT, SUBJECT_BRANCH, name])
+
+    # Drop blank levels: Lightroom renders one as an unnamed, unselectable folder.
+    cleaned = [[lvl for lvl in p if str(lvl).strip()] for p in paths]
+    # Dedup, order-stable.
+    seen, out = set(), []
+    for p in cleaned:
+        t = tuple(p)
+        if p and t not in seen:
+            seen.add(t); out.append(p)
+    return out
 
 
 def flat_terms(labels, taxonomy=None) -> List[str]:
-    """dc:subject leaves, order-stable and deduplicated."""
+    """dc:subject leaves, order-stable and deduplicated. EVERY label, not just one —
+    Lightroom's keyword search reads this list, and a photographer looking for
+    "Portrait" must find a bride-haldi portrait through it."""
     seen: List[str] = []
     for path in hierarchy_for(labels, taxonomy):
         leaf = path[-1]

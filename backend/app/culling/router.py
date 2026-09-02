@@ -144,9 +144,11 @@ def api_categories(job_id: str, event: Optional[str] = None,
         raise HTTPException(409, "job has not been categorised — run /cull first")
     frames = manifest.get("frames", [])
     if event:
-        frames = [f for f in frames if event in (f.get("event"), f.get("event_leaf"))]
+        frames = [f for f in frames if f.get("event") == event
+                  or any(c.get("key") == event for c in f.get("categories", []))]
     if subject:
-        frames = [f for f in frames if f.get("subject") == subject]
+        frames = [f for f in frames if f.get("primary_subject") == subject
+                  or any(c.get("key") == subject for c in f.get("categories", []))]
     return {**manifest, "frames": frames, "n_matched": len(frames)}
 
 
@@ -157,11 +159,15 @@ def api_taxonomy():
     from .categorize.taxonomy import load
     tax = load()
     return {"version": tax.version, "source": tax.source,
-            "event": {k: {"label": c.label, "floor": c.floor,
-                          "principal_split": c.principal_split}
-                      for k, c in tax.event.items()},
-            "subject": {k: {"label": c.label, "floor": c.floor}
-                        for k, c in tax.subject.items()}}
+            "presets": tax.presets, "default_preset": tax.default_preset,
+            "thresholds": tax.thresholds,
+            "events": {k: {"label": c.label, "floor": c.floor,
+                           "scenes": {sk: {"label": sc.label, "floor": sc.floor,
+                                           "subject": sc.subject}
+                                      for sk, sc in c.scenes.items()}}
+                       for k, c in tax.event.items()},
+            "subjects": {k: {"label": c.label} for k, c in tax.subject.items()},
+            "photo_types": {k: {"label": c.label} for k, c in tax.photo_type.items()}}
 
 
 @router.post("/{job_id}/categories/swap-principals")
@@ -175,13 +181,13 @@ def api_swap_principals(job_id: str):
     if not manifest:
         raise HTTPException(409, "job has not been categorised — run /cull first")
 
-    from .categorize import swap_principals
-    from .categorize.rehydrate import result_from_manifest
+    from .categorize import load_taxonomy, swap_principals
+    from .categorize.manifest_io import result_from_manifest
 
-    result = result_from_manifest(manifest)
+    result = result_from_manifest(manifest, load_taxonomy())
     swap_principals(result, job.frames)
     job.categories = result.to_manifest()
     job.save()
     return {"job_id": job_id, "bride_role": result.identity.bride_role,
             "groom_role": result.identity.groom_role,
-            "counts": result.counts()}
+            "collections": result.collection_counts()}
