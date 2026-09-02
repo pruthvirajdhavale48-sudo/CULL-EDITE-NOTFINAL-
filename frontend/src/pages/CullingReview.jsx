@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState, useCallback } from "react"
 import k from "../theme/kit.module.css";
 import s from "./CullingReview.module.css";
 import { api, dialogs } from "../api.js";
-import { IconArrowLeft, IconSliders } from "../icons.jsx";
+import { IconArrowLeft, IconSliders, IconFilter, IconChevronDown, IconLayout, IconList, IconChevronRight, IconMinimize, IconClose, IconInfo, IconCheck, IconAlert, IconClock, IconSparkles, IconTimer, IconCheckCircle, IconAlertCircle } from "../icons.jsx";
 import CullSettings, { loadCullSettings } from "../CullSettings.jsx";
 import { bucketVars } from "../lib/bucketColors.js";
 import { useTasks } from "../TaskManager.jsx";
@@ -14,9 +14,11 @@ const BUCKET_OF = { Keep: "Selected", Extra: "Extra", Reject: "Rejected" };
 // different one. `uid` is derived from the full path server-side; the fallback is only for
 // jobs saved before it existed. basename stays as the DISPLAY name.
 const fid = (f) => (f && (f.uid || f.basename));
-const FILTERS = ["All", "Unreviewed", "Selected", "Extra", "Rejected"];
+// "Error" is NOT "Unreviewed". Unreviewed means nobody has judged the frame yet;
+// Error means the app could not read or score it, so there is nothing to judge.
+const FILTERS = ["All", "Unreviewed", "Selected", "Extra", "Rejected", "Error"];
 
-// Grid sort orders. `capture` is the natural chronological review order; the rest let the
+// Grid sort orders. `cull` is the backend's ranked order; the rest let the
 // photographer regroup the SAME view without re-culling. Every comparator falls through to
 // the basename so the order is deterministic (no tile ever jitters between renders).
 const _name = (a, b) => String(a.basename || "").localeCompare(String(b.basename || ""),
@@ -44,139 +46,474 @@ function fmtDur(ms) {
 export default function CullingReview({ jobId, jobName, onBack }) {
   const [frames, setFrames] = useState([]);
   const [filter, setFilter] = useState("All");
-  const [sort, setSort] = useState("capture");   // chronological review order by default
-  const [viewId, setViewId] = useState(null);    // open photo in the loupe overlay (null = grid)
-  const [cur, setCur] = useState(null);        // uid of the current frame (keyboard cursor)
-  // Grid is the ONLY review mode — Loupe and Compare were removed at the photographer's
-  // request. The whole-shoot grid, with mark-from-tile and keyboard verdicts, is the
-  // workflow now.
-  const [zoom, setZoom] = useState(3);         // grid density (columns tier)
+  const [sort, setSort] = useState("capture");
+  const [viewId, setViewId] = useState(null);
+  const [cur, setCur] = useState(null);
+  const [zoom, setZoom] = useState(3);
   const [progress, setProgress] = useState(null);
   const [bulkMsg, setBulkMsg] = useState(null);
   const [jobError, setJobError] = useState(null);
-  // Detection settings the photographer picks before culling (persisted).
   const [cullOpts, setCullOpts] = useState(loadCullSettings);
   const [showCullSettings, setShowCullSettings] = useState(false);
   const [running, setRunning] = useState(false);
-  const [timing, setTiming] = useState(null);      // {elapsed, eta}
-  const [lastRun, setLastRun] = useState(null);     // {label, seconds}
-  // Catalog + the report from writing the cull into it, so the finish banner can say
-  // whether Lightroom actually has the verdicts (a locked catalog is a normal outcome).
+  const [timing, setTiming] = useState(null);
+  const [lastRun, setLastRun] = useState(null);
   const [catalogPath, setCatalogPath] = useState(null);
   const [cullWrite, setCullWrite] = useState(null);
-  const [showDone, setShowDone] = useState(false);  // the "culling finished" banner
-  // The task modal is centered on screen during culling. Minimize collapses it to a
-  // compact top-bar chip so the photographer can watch the grid fill while it runs.
-  const [minimized, setMinimized] = useState(false);
-  const [deliveryCap, setDeliveryCap] = useState(null);  // exact-number cap, null = off
-  // The photographer's bucket colours. The deck bars, grid badges and frame borders all
-  // read --selected/--extra/--rejected, so setting those on the wrapper re-tints everything.
-  const [colorLabels, setColorLabels] = useState(null);
-  const framesRef = useRef([]);
+const framesRef = useRef([]);
   const wasRunning = useRef(false);
-  // Signature of the cull result we last loaded frames for. A re-cull changes cull_counts, so
-  // when the backend reports a different one, the grid is stale and we refetch — this catches
-  // a cull that finished without THIS view witnessing it run (API-triggered, another window,
-  // a missed poll). Manual K/M/X edits do NOT change cull_counts, so they're never clobbered.
   const lastCullSig = useRef(null);
-  const askedSettings = useRef(false);   // only prompt for cull settings once
-  const capTouched = useRef(false);      // photographer has set/cleared the cap themselves
+  const askedSettings = useRef(false);
+  const capTouched = useRef(false);
   const phaseRef = useRef({ stage: null, t0: 0, done0: 0 });
   const { setForeground } = useTasks();
 
-  useEffect(() => { framesRef.current = frames; }, [frames]);
+  // New state for analysis modal
+  const [showAnalysisModal, setShowAnalysisModal] = useState(false);
+  const [analysisMinimized, setAnalysisMinimized] = useState(false);
+  const [clusters, setClusters] = useState(null);
+  const [analysisStats, setAnalysisStats] = useState({});
 
-  // poll job for progress + stream frames as they ingest / get culled
-  useEffect(() => {
-    let alive = true, timer;
-    const tick = async () => {
-      try {
-        const info = await api.getJob(jobId);
-        if (!alive) return;
-        setProgress(info.progress || null);
-        setRunning(!!info.running);
-        setCatalogPath(info.catalog_path || null);
-        setCullWrite((info.clusters || {}).cull_write || null);
-        setColorLabels(info.color_labels || null);
-        // The exact-number cap defaults OFF and is NOT resurrected from the job's stored
-        // value: a cap belongs to one delivery, not the photographer's taste, and a stale
-        // job cap (e.g. a leftover 500) silently overrode the per-burst Keep count and
-        // pushed every 2nd-best keeper into Extra. The photographer turns it on per run in
-        // the settings panel; once they touch the control, their choice stands.
-        // Surface a failed import instead of silently showing "0 photos".
-        setJobError(info.state === "error"
-          ? (info.errors?.[0] || info.progress?.message || "Import failed.")
-          : null);
+  const BUCKET_OF = { Keep: "Selected", Extra: "Extra", Reject: "Rejected" };
 
-        // --- elapsed / ETA timing per phase ---
-        const pr = info.progress || {};
-        if (pr.stage === "ingest" || pr.stage === "cull") {
-          const ph = phaseRef.current;
-          if (ph.stage !== pr.stage) phaseRef.current = { stage: pr.stage, t0: Date.now(), done0: pr.done || 0 };
-          const p = phaseRef.current;
-          const elapsed = Date.now() - p.t0;
-          const dprog = (pr.done || 0) - p.done0;
-          let eta = null;
-          if (dprog > 0 && pr.total) eta = ((pr.total - pr.done) / dprog) * elapsed;
-          setTiming({ elapsed, eta });
-        } else if (pr.stage === "done") {
-          const ph = phaseRef.current;
-          if (ph.stage === "cull" && ph.t0) {
-            setLastRun({ label: "Culled", seconds: Math.round((Date.now() - ph.t0) / 1000) });
-            // phaseRef is reset to "done" just below, so this fires ONCE per cull.
-            // Un-minimize so the completion modal (with Open in Lightroom) pops up even
-            // if they minimized the progress and walked away.
-            setShowDone(true);
-            setMinimized(false);
-          } else if (ph.stage === "ingest" && ph.t0) {
-            setLastRun({ label: "Imported", seconds: Math.round((Date.now() - ph.t0) / 1000) });
-          }
-          phaseRef.current = { stage: "done", t0: 0, done0: 0 };
-          setTiming(null);
-        }
-        // Refetch only when there are MORE frames than we hold (ingest still adding), never
-        // on any inequality: getFrames used to cap at 5000 while a 7,629-frame job reported
-        // 7629, so this was permanently true and refetched + re-rendered every poll tick —
-        // the grid thrashed so hard that clicking a filter tab appeared to do nothing.
-        const changed = (info.frame_count || 0) > framesRef.current.length;
-        const finishedCull = wasRunning.current && !info.running;
-        // A cull result the grid hasn't loaded yet: the backend's cull_counts differ from what
-        // we last refetched for. Fires when a cull finished without this view witnessing it run
-        // (so `finishedCull` stayed false) — the exact case that left a stale grid after a
-        // re-cull. cull_counts changes ONLY on a cull, never on a manual edit, so this is safe.
-        const cc = (info.clusters || {}).cull_counts;
-        const ccSig = cc ? `${cc.Selected}/${cc.Extra}/${cc.Rejected}` : null;
-        const cullResultChanged = !!ccSig && ccSig !== lastCullSig.current && !info.running;
-        if (changed || finishedCull || cullResultChanged) {
-          const fr = await api.getFrames(jobId);
-          if (alive) {
-            setFrames(fr.frames);
-            setCur((c) => c || fid(fr.frames[0]));
-            if (ccSig) lastCullSig.current = ccSig;
-          }
-        }
-        wasRunning.current = !!info.running;
+// A frame's IDENTITY. Never `basename`: a camera's counter wraps, so one catalog here has
+// 3,029 duplicate basenames and a single job had 1,122 — selecting one photo and marking a
+// different one. `uid` is derived from the full path server-side; the fallback is only for
+// jobs saved before it existed. basename stays as the DISPLAY name.
+const fid = (f) => (f && (f.uid || f.basename));
+// "Error" is NOT "Unreviewed". Unreviewed means nobody has judged the frame yet;
+// Error means the app could not read or score it, so there is nothing to judge.
+const FILTERS = ["All", "Unreviewed", "Selected", "Extra", "Rejected", "Error"];
 
-        // Previews are ready and nothing has been culled yet -> ask for the culling
-        // settings BEFORE the cull runs, so the photographer decides how strict it is.
-        // Fires once per session; closing the panel leaves them free to review by hand.
-        if (!askedSettings.current && !info.running
-            && info.state === "ingested" && (info.frame_count || 0) > 0) {
-          askedSettings.current = true;
-          if (alive) setShowCullSettings(true);
-        }
+// Grid sort orders. `cull` is the backend's ranked order; the rest let the
+// photographer regroup the SAME view without re-culling. Every comparator falls through to
+// the basename so the order is deterministic (no tile ever jitters between renders).
+const _name = (a, b) => String(a.basename || "").localeCompare(String(b.basename || ""),
+  undefined, { numeric: true, sensitivity: "base" });
+const _num = (x, d) => (typeof x === "number" ? x : d);
+const _bucketRank = (f) => ({ Selected: 0, Extra: 1, Rejected: 2 }[f.bucket] ?? 3);
+const SORTS = {
+  cull:    { label: "Cull order",    fn: null },   // backend's ranked order, as delivered
+  capture: { label: "Capture time",  fn: (a, b) => _num(a.capture_epoch, Infinity) - _num(b.capture_epoch, Infinity) || _name(a, b) },
+  score:   { label: "Quality score", fn: (a, b) => _num(b.quality_score, -1) - _num(a.quality_score, -1) || _name(a, b) },
+  name:    { label: "File name",     fn: _name },
+  verdict: { label: "Verdict",       fn: (a, b) => _bucketRank(a) - _bucketRank(b) || _num(b.quality_score, -1) - _num(a.quality_score, -1) || _name(a, b) },
+};
+const SORT_KEYS = Object.keys(SORTS);
 
-        const stage = info.progress && info.progress.stage;
-        const idle = (stage === "done" || stage === "error" || !stage) && !info.running;
-        timer = setTimeout(tick, idle ? 3000 : 1100);
-      } catch { timer = setTimeout(tick, 2000); }
-    };
-    tick();
-    return () => { alive = false; clearTimeout(timer); };
-  }, [jobId]);
+function fmtDur(ms) {
+  if (ms == null || !isFinite(ms)) return "";
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60), r = s % 60;
+  if (m < 60) return `${m}m ${String(r).padStart(2, "0")}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+}
+
+// Analysis Progress Modal Component
+function AnalysisProgressModal({ 
+  isOpen, 
+  onClose, 
+  onMinimize, 
+  onCancel, 
+  onRetry, 
+  onRestore, 
+  isMinimized, 
+  progress, 
+  clusters, 
+  timing, 
+  stage, 
+  jobId, 
+  frameCount, 
+  counts, 
+  lastRun, 
+  cullWrite, 
+  catalogPath, 
+  analyzedCount, 
+  stats = {}, 
+  error = null 
+}) {
+  const [hoverMinimize, setHoverMinimize] = useState(false);
+  const [hoverCancel, setHoverCancel] = useState(false);
+
+  const R = 70;
+  const C = 2 * Math.PI * R;
+  const pct = progress && progress.total ? Math.round((progress.done / progress.total) * 100) : 0;
+  const indeterminate = progress && !progress.total;
+  const ingesting = progress && progress.stage === "ingest";
+  const culling = progress && progress.stage === "cull";
+
+  // Stage configurations for the 3-step workflow
+  const stages = [
+    { id: "prepare", label: "Prepare", description: "Preparing thumbnails" },
+    { id: "analyze", label: "Analyze", description: "Analyzing quality, faces & bursts" },
+    { id: "deliver", label: "Deliver", description: "Writing results to catalog" },
+  ];
+
+  // Current stage info
+  const getCurrentStageInfo = () => {
+    if (ingesting) return { stage: 0, title: "Prepare", desc: "Preparing thumbnails and loading photos" };
+    if (culling) return { stage: 1, title: "Analyze", desc: progress?.message || "Analyzing quality, faces & bursts" };
+    return { stage: 2, title: "Deliver", desc: "Writing results to catalog" };
+  };
+
+  const currentStage = getCurrentStageInfo();
+
+  // Dynamic statistics from real analysis results
+  const statistics = useMemo(() => [
+    {
+      key: "processed",
+      label: "Photos Processed",
+      value: stats.photosProcessed ?? analyzedCount ?? (progress?.done ?? 0),
+      total: frameCount,
+      icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M9 3v2M15 3v2M9 21v2M15 21v2M3 9h2M3 15h2M21 9h2M21 15h2" /></svg>,
+      color: "var(--accent)",
+      available: (stats.photosProcessed ?? analyzedCount ?? progress?.done ?? 0) > 0,
+    },
+    {
+      key: "scenes",
+      label: "Scenes Detected",
+      value: stats.scenesDetected ?? clusters?.sceneCount ?? "—",
+      icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v1m0 16v1m9-9h-1m4 4h-1m-15.4-9.4l-.7.7m12.7-.7l-.7.7m0 11.3l.7.7M3.4 6.7l.7.7" /></svg>,
+      color: "#f5a524", // amber
+      available: !!(stats.scenesDetected ?? clusters?.sceneCount),
+    },
+    {
+      key: "groups",
+      label: "Groups Created",
+      value: stats.groupsCreated ?? clusters?.groupCount ?? "—",
+      icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-4-4h-8a4 4 0 0 0-4 4v2" /><circle cx="15" cy="17" r="4" /></svg>,
+      color: "var(--selected)",
+      available: !!(stats.groupsCreated ?? clusters?.groupCount),
+    },
+    {
+      key: "timeSaved",
+      label: "Time Saved",
+      value: stats.timeSaved ? `~${stats.timeSaved} min` : "—",
+      icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>,
+      color: "#8b5cf6", // purple
+      available: !!stats.timeSaved,
+    },
+    {
+      key: "similar",
+      label: "Similar Photos Found",
+      value: stats.similarPhotos ? stats.similarPhotos.toLocaleString() : "—",
+      icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v1m0 16v1m9-9h-1m4 4h-1m-15.4-9.4l-.7.7m12.7-.7l-.7.7m0 11.3l.7.7M3.4 6.7l.7.7" /></svg>,
+      color: "#22d3ee", // cyan/teal
+      available: !!stats.similarPhotos,
+    },
+  ], [stats, analyzedCount, progress, frameCount, clusters]);
+
+  const hasError = error || (cullWrite && !cullWrite.ok);
+  const errorMessage = error || (cullWrite && cullWrite.error) || "An unexpected error occurred";
+
+  // Minimized floating panel
+  if (isMinimized) {
+    return (
+      <div className={s.minimizedPanel} onClick={onRestore} role="button" tabIndex={0} onKeyDown={(e) => e.key === "Enter" && onRestore()}>
+        <div className={s.miniProgressRing}>
+          <svg viewBox="0 0 64 64" className={s.miniRingSvg}>
+            <circle className={s.miniRingBg} cx="32" cy="32" r="28" />
+            <circle className={s.miniRingFg} cx="32" cy="32" r="28"
+              strokeDasharray={indeterminate ? `${C * 0.28} ${C}` : C}
+              strokeDashoffset={indeterminate ? 0 : C * (1 - pct / 100)} />
+          </svg>
+          <span className={s.miniPct}>
+            {indeterminate ? <span className={s.miniDot} /> : `${pct}%`}
+          </span>
+        </div>
+        <div className={s.miniInfo}>
+          <div className={s.miniTitle}>
+            {ingesting ? "Preparing thumbnails" : culling ? "Analyzing photos" : "Delivering results"}
+          </div>
+          <div className={s.miniMeta}>
+            {progress?.total ? `${progress.done.toLocaleString()} / ${progress.total.toLocaleString()}` : "starting…"}
+            {timing?.eta != null && pct < 100 ? ` · ${formatDuration(timing.eta)} left` : ""}
+          </div>
+        </div>
+        <button className={s.miniRestore} onClick={(e) => { e.stopPropagation(); onRestore(); }} title="Restore">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M8 3H5a2 2 0 0 0-2 2v3" /><path d="M21 8V5a2 2 0 0 0-2-2h-3" /><path d="M3 16v3a2 2 0 0 0 2 2h3" /><path d="M21 16v3a2 2 0 0 1-2 2h-3" />
+          </svg>
+        </button>
+      </div>
+    );
+  }
+
+  // Full modal
+  if (!isOpen) return null;
+
+  return (
+    <div className={s.overlay} onClick={onClose} role="dialog" aria-modal="true" aria-labelledby="analysis-title">
+      <div className={s.modal} onClick={(e) => e.stopPropagation()} role="document">
+        {/* Header */}
+        <header className={s.header}>
+          <div className={s.headerLeft}>
+            <div className={s.titleArea}>
+              <h1 id="analysis-title" className={s.title}>Analyzing Photos</h1>
+              <p className={s.subtitle}>AI is analyzing and clustering your photos. This may take a few minutes.</p>
+            </div>
+          </div>
+          <div className={s.headerRight}>
+            <button
+              className={s.iconBtnMinimize}
+              onClick={(e) => { e.stopPropagation(); onMinimize(); }}
+              onMouseEnter={() => setHoverMinimize(true)}
+              onMouseLeave={() => setHoverMinimize(false)}
+              title="Minimize"
+              aria-label="Minimize analysis"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M15 3h6v6M9 3h-6v6M9 21v6M21 21v-6" /></svg>
+              {hoverMinimize && <span className={s.tooltip}>Minimize</span>}
+            </button>
+            <button
+              className={s.iconBtnClose}
+              onClick={(e) => { e.stopPropagation(); onCancel(); }}
+              onMouseEnter={() => setHoverCancel(true)}
+              onMouseLeave={() => setHoverCancel(false)}
+              title="Cancel analysis"
+              aria-label="Cancel analysis"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+              {hoverCancel && <span className={s.tooltip}>Cancel</span>}
+            </button>
+          </div>
+        </header>
+
+        <div className={s.divider} />
+
+        {/* Workflow Stepper */}
+        <div className={s.stepper}>
+          {stages.map((stage, i) => (
+            <React.Fragment key={stage.id}>
+              <div className={`${s.step} ${i < currentStage.stage ? s.stepDone : ""} ${i === currentStage.stage ? s.stepActive : ""}`}>
+                <span className={s.stepDot} />
+                <span className={s.stepLabel}>{stage.label}</span>
+              </div>
+              {i < stages.length - 1 && <span className={s.stepConnector} />}
+            </React.Fragment>
+          ))}
+        </div>
+
+        <div className={s.divider} />
+
+        {/* Main Analysis Area - Horizontal Split */}
+        <div className={s.mainArea}>
+          {/* LEFT: Circular Progress */}
+          <section className={s.progressSection} aria-label="Analysis progress">
+            <div className={s.progressRingWrapper}>
+              <svg viewBox="0 0 180 180" className={s.mainRingSvg} role="img" aria-label={`Progress: ${pct}%`}>
+                <defs>
+                  <linearGradient id="mainGrad" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stopColor="var(--accent)" />
+                    <stop offset="100%" stopColor="color-mix(in oklab, var(--accent) 55%, #fff)" />
+                  </linearGradient>
+                </defs>
+                <circle className={s.mainRingBg} cx="90" cy="90" r={R} />
+                <circle className={s.mainRingFg} cx="90" cy="90" r={R}
+                  strokeDasharray={indeterminate ? `${C * 0.28} ${C}` : C}
+                  strokeDashoffset={indeterminate ? 0 : C * (1 - pct / 100)}
+                  stroke="url(#mainGrad)" />
+              </svg>
+              <div className={s.progressCenter}>
+                <div className={s.progressPct}>
+                  {indeterminate ? (
+                    <span className={s.progressDot} />
+                  ) : (
+                    <>
+                      <span className={s.pctValue}>{pct}%</span>
+                      <span className={s.pctLabel}>Completed</span>
+                    </>
+                  )}
+                </div>
+                {pct >= 100 && !indeterminate && (
+                  <div className={s.checkmark} role="img" aria-label="Completed">
+                    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                      <polyline points="20 6 9 17 4 12" />
+                    </svg>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Current Stage Info */}
+            <div className={s.stageInfo}>
+              <div className={s.stageBadge} style={{ background: `color-mix(in oklab, var(--accent) 15%, var(--bg))`, borderColor: `color-mix(in oklab, var(--accent) 40%, transparent)` }}>
+                <span className={s.stageBadgeDot} />
+                <span>{currentStage.title}</span>
+              </div>
+              <p className={s.stageDescription}>{currentStage.desc}</p>
+            </div>
+
+            {/* Progress Bar & Meta */}
+            <div className={s.progressBarWrapper}>
+              <div className={s.progressBarTrack}>
+                <div className={`${s.progressBarFill} ${indeterminate ? s.barIndeterminate : ""}`}
+                  style={indeterminate ? undefined : { width: `${pct}%` }} />
+              </div>
+            </div>
+            <div className={s.progressMeta}>
+              <span>{progress?.total ? `${progress.done.toLocaleString()} / ${progress.total.toLocaleString()}` : "starting…"}</span>
+              {timing?.eta != null && pct < 100 && <span className={s.eta}>· {formatDuration(timing.eta)} left</span>}
+            </div>
+          </section>
+
+          {/* RIGHT: Details & Message */}
+          <section className={s.detailsSection} aria-label="Analysis details">
+            {/* Current Operation Message */}
+            <div className={s.currentOperation}>
+              <div className={s.operationIcon} style={{ background: "color-mix(in oklab, var(--accent) 15%, var(--bg))" }}>
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v1m0 16v1m9-9h-1m4 4h-1m-15.4-9.4l-.7.7m12.7-.7l-.7.7m0 11.3l.7.7M3.4 6.7l.7.7" /></svg>
+              </div>
+              <div className={s.operationText}>
+                <h3 className={s.operationTitle}>{currentStage.title}</h3>
+                <p className={s.operationDesc}>{currentStage.desc}</p>
+              </div>
+            </div>
+
+            {/* Processing Stage Detail */}
+            <div className={s.stageDetail}>
+              {progress?.stage === "cull" && <span className={s.detailBadge}>Clustering lighting scenes</span>}
+              {progress?.stage === "ingest" && <span className={s.detailBadge}>Preparing thumbnails</span>}
+              {!progress?.stage && <span className={s.detailBadge}>Initializing</span>}
+            </div>
+
+            {/* Progress Count */}
+            <div className={s.progressCount}>
+              <span className={s.countValue}>
+                {progress?.total ? `${progress.done.toLocaleString()} / ${progress.total.toLocaleString()}` : "—"}
+              </span>
+              <span className={s.countLabel}>photos processed</span>
+            </div>
+
+            {/* Error State */}
+            {hasError && (
+              <div className={s.errorPanel} role="alert">
+                <div className={s.errorIcon}>
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>
+                </div>
+                <div className={s.errorContent}>
+                  <h4 className={s.errorTitle}>Analysis Failed</h4>
+                  <p className={s.errorMessage}>{errorMessage}</p>
+                </div>
+                <div className={s.errorActions}>
+                  <button className={`${k.btn} ${k.btnGold}`} onClick={onRetry} disabled={writingCat}>
+                    {writingCat ? "Retrying…" : "Retry Analysis"}
+                  </button>
+                  <button className={`${k.btn} ${k.btnGhost}`} onClick={onClose}>
+                    Return to Culling
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Success State */}
+            {!hasError && pct >= 100 && !indeterminate && (
+              <div className={s.successPanel}>
+                <div className={s.successIcon}>
+                  <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+                </div>
+                <h4 className={s.successTitle}>Analysis completed successfully!</h4>
+                <p className={s.successDesc}>All photos have been analyzed and grouped.</p>
+              </div>
+            )}
+          </section>
+        </div>
+
+        {/* Statistics Bar */}
+        <div className={s.statsBar} role="region" aria-label="Analysis statistics">
+          {statistics.map((stat, i) => (
+            <div key={stat.key} className={s.statItem}>
+              {i > 0 && <div className={s.statSeparator} />}
+              <div className={s.statContent}>
+                <div className={s.statIcon} style={{ background: `color-mix(in oklab, ${stat.color} 15%, var(--bg))`, color: stat.color }}>
+                  {stat.icon}
+                </div>
+                <div className={s.statValueWrapper}>
+                  <span className={s.statValue} style={{ color: stat.available ? "var(--text)" : "var(--text-faint)" }}>
+                    {stat.available ? stat.value : "—"}
+                  </span>
+                  <span className={s.statLabel}>{stat.label}</span>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Info Panel */}
+        <div className={s.infoPanel}>
+          <div className={s.infoIcon}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><line x1="12" y1="16" x2="12" y2="12" /><line x1="12" y1="8" x2="12.01" y2="8" /></svg>
+          </div>
+          <div className={s.infoContent}>
+            <strong className={s.infoTitle}>Great job! Your photos have been analyzed.</strong>
+            <p className={s.infoDesc}>You can minimize this window and continue culling while analysis results are applied in the background.</p>
+          </div>
+        </div>
+
+        <div className={s.footerDivider} />
+
+        {/* Bottom Action Area */}
+        <footer className={s.footer}>
+          <div className={s.footerLeft}>
+            <button
+              className={s.minimizeBtn}
+              onClick={onMinimize}
+              disabled={!inProgress}
+            >
+              <div className={s.btnContent}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M15 3h6v6M9 3h-6v6M9 21v6M21 21v-6" /></svg>
+                <div className={s.btnText}>
+                  <span className={s.btnLabel}>Minimize</span>
+                  <span className={s.btnHint}>Continue culling while analysis runs in background</span>
+                </div>
+              </div>
+            </button>
+          </div>
+
+          <div className={s.footerRight}>
+            <button
+              className={`${s.cancelBtn} ${inProgress ? "" : s.cancelDisabled}`}
+              onClick={onCancel}
+              disabled={!inProgress}
+            >
+              <div className={s.btnContent}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><line x1="15" y1="9" x2="9" y2="15" /><line x1="9" y1="9" x2="15" y2="15" /></svg>
+                <div className={s.btnText}>
+                  <span className={s.btnLabel}>Cancel</span>
+                  <span className={s.btnHint}>Stop analysis and return to culling</span>
+                </div>
+              </div>
+            </button>
+          </div>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+function formatDuration(ms) {
+  if (!ms || !isFinite(ms)) return "";
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60), r = s % 60;
+  if (m < 60) return `${m}m ${String(r).padStart(2, "0")}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+}
+
+  // The backend reports failures on the job as `cull_errors`; fall back to frames
+  // whose bucket is Error so the panel still works for a job saved before that field.
+  const errorFrames = useMemo(() => {
+    const fromJob = clusters?.cull_errors;
+    if (Array.isArray(fromJob) && fromJob.length) return fromJob;
+    return frames.filter((f) => f.bucket === "Error").map((f) => ({
+      frame_id: f.frame_id, basename: f.basename, path: f.raw_path,
+      reason_code: "UNKNOWN", stage: "—",
+    }));
+  }, [clusters, frames]);
 
   const counts = useMemo(() => {
-    const c = { Selected: 0, Extra: 0, Rejected: 0, Unreviewed: 0 };
+    const c = { Selected: 0, Extra: 0, Rejected: 0, Error: 0, Unreviewed: 0 };
     for (const f of frames) c[f.bucket && c[f.bucket] !== undefined ? f.bucket : "Unreviewed"]++;
     return c;
   }, [frames]);
@@ -208,6 +545,54 @@ export default function CullingReview({ jobId, jobName, onBack }) {
     setCur(fid(view[i]));
   }, [view, curIndex]);
 
+  // Serialize frame signals for active learning
+  const serializeSignals = (frame) => ({
+    quality_score: frame.quality_score,
+    blink_flag: frame.blink_flag,
+    focus_flag: frame.focus_flag,
+    phash: frame.phash,
+    exposure_ok: frame.exposure_ok,
+    composition: frame.composition,
+    expression: frame.expression,
+    n_faces: frame.n_faces,
+    sharpness: frame.sharpness,
+    sharp_norm: frame.sharp_norm,
+    eye_score: frame.eye_score,
+    face_prominence: frame.face_prominence,
+    tone: frame.tone,
+    aesthetic: frame.aesthetic,
+    iqa_score: frame.iqa_score,
+    intent: frame.intent,
+    subject_sharpness: frame.subject_sharpness,
+    creative_intent: frame.creative_intent,
+    creative_score: frame.creative_score,
+    background_separation: frame.background_separation,
+    embrace: frame.embrace,
+    moment: frame.moment,
+    moment_conf: frame.moment_conf,
+    moment_weight: frame.moment_weight,
+    moment_must_keep: frame.moment_must_keep,
+    v_blur: frame.v_blur,
+    v_composition: frame.v_composition,
+    v_pose: frame.v_pose,
+    v_subject: frame.v_subject,
+    v_face_quality: frame.v_face_quality,
+    v_eye_open: frame.v_eye_open,
+    v_scene: frame.v_scene,
+    v_scene_conf: frame.v_scene_conf,
+    v_event: frame.v_event,
+    v_event_conf: frame.v_event_conf,
+  });
+
+  const recordCorrectionIfChanged = async (frame, newBucket) => {
+    const oldBucket = frame.bucket;
+    if (oldBucket === newBucket) return; // No actual change
+    if (!oldBucket && newBucket === "Unreviewed") return; // Unreviewed -> Unreviewed
+    try {
+      await api.recordCorrection(jobId, fid(frame), newBucket, serializeSignals(frame));
+    } catch { /* silent - active learning is best effort */ }
+  };
+
   const mark = useCallback(async (bucket) => {
     if (!curFrame) return;
     const bn = fid(curFrame);
@@ -219,26 +604,36 @@ export default function CullingReview({ jobId, jobName, onBack }) {
     } else {
       go(1);
     }
-    try { await api.setBucket(jobId, bn, bucket); } catch { /* keep optimistic */ }
+    try { 
+      await api.setBucket(jobId, bn, bucket); 
+      await recordCorrectionIfChanged(curFrame, bucket);
+    } catch { /* keep optimistic */ }
   }, [curFrame, filter, view, curIndex, go, jobId]);
 
   // Mark ANY frame (grid tiles / compare panes), without moving the cursor.
   const markFrame = useCallback(async (basename, bucket) => {
+    const frame = frames.find((f) => fid(f) === basename);
     setFrames((fs) => fs.map((f) => (fid(f) === basename ? { ...f, bucket } : f)));
-    try { await api.setBucket(jobId, basename, bucket); } catch { /* keep optimistic */ }
-  }, [jobId]);
+    try { 
+      await api.setBucket(jobId, basename, bucket); 
+      if (frame) await recordCorrectionIfChanged(frame, bucket);
+    } catch { /* keep optimistic */ }
+  }, [jobId, frames]);
 
   // Mark EVERY photo in the current view at once. Marking 5,000 photos one key at a time
   // is not a workflow — Cmd/Ctrl+A keeps them all, and with a filter active it applies to
   // exactly what is on screen (e.g. filter Rejected, then keep them all back).
   const markAllInView = useCallback(async (bucket) => {
-    const names = view.map((f) => fid(f));
-    if (!names.length) return;
-    setFrames((fs) => fs.map((f) => (names.includes(fid(f)) ? { ...f, bucket } : f)));
-    setBulkMsg(`${bucket === "Selected" ? "Kept" : bucket} ${names.length.toLocaleString()} photos`);
+    const framesToMark = view.filter((f) => f.bucket !== bucket);
+    if (!framesToMark.length) return;
+    setFrames((fs) => fs.map((f) => (framesToMark.some((m) => fid(m) === fid(f)) ? { ...f, bucket } : f)));
+    setBulkMsg(`${bucket === "Selected" ? "Kept" : bucket} ${framesToMark.length.toLocaleString()} photos`);
     // Sequential on purpose: 5,000 parallel POSTs would swamp the local backend.
-    for (const bn of names) {
-      try { await api.setBucket(jobId, bn, bucket); } catch { /* keep optimistic */ }
+    for (const frame of framesToMark) {
+      try { 
+        await api.setBucket(jobId, fid(frame), bucket); 
+        await recordCorrectionIfChanged(frame, bucket);
+      } catch { /* keep optimistic */ }
     }
   }, [view, jobId]);
 
@@ -340,6 +735,34 @@ export default function CullingReview({ jobId, jobName, onBack }) {
     }
   }
 
+  // New Analysis Modal handlers
+  const handleAnalysisMinimize = useCallback(() => {
+    setAnalysisMinimized(true);
+  }, []);
+
+  const handleAnalysisRestore = useCallback(() => {
+    setAnalysisMinimized(false);
+  }, []);
+
+  const handleAnalysisCancel = useCallback(async () => {
+    await cancelRun();
+    setShowAnalysisModal(false);
+    setAnalysisMinimized(false);
+  }, [cancelRun]);
+
+  const handleAnalysisRetry = useCallback(async () => {
+    await retryWriteCatalog();
+  }, [retryWriteCatalog]);
+
+  const handleAnalysisRestoreFromMinimized = useCallback(() => {
+    setAnalysisMinimized(false);
+  }, []);
+
+  const handleAnalysisClose = useCallback(() => {
+    setShowAnalysisModal(false);
+    setAnalysisMinimized(false);
+  }, []);
+
   const ingesting = progress && progress.stage === "ingest";
   const culling = progress && progress.stage === "cull";
   const inProgress = ingesting || culling || running;
@@ -421,7 +844,7 @@ export default function CullingReview({ jobId, jobName, onBack }) {
         </button>
         {/* Only live once the cull is done and written — opening Lightroom mid-cull would
             show a catalog that has no verdicts yet. */}
-        <button className={`${k.btn} ${k.btnGhost}`} onClick={openLightroom}
+<button className={`${k.btn} ${k.btnGhost}`} onClick={openLightroom}
           disabled={!catalogPath || inProgress || reviewed === 0}
           title={!catalogPath ? "This job did not come from a catalog"
             : inProgress ? "Available when culling finishes"
@@ -431,102 +854,29 @@ export default function CullingReview({ jobId, jobName, onBack }) {
         </button>
       </div>
 
-      {/* Centered task modal — the run takes over the screen so its progress and, on
-          completion, the "Open in Lightroom" step are unmissable. Minimize collapses it to
-          the top-bar chip so the grid is visible while it keeps running. */}
-      {!minimized && (inProgress || showDone) && (
-        <div className={s.taskOverlay}>
-          <div className={s.taskModal}>
-            {inProgress ? (
-              <>
-                <div className={s.taskSteps}>
-                  {["Prepare", "Analyze", "Deliver"].map((label, i) => (
-                    <div key={label} className={
-                      `${s.taskStep} ${i < stageIdx ? s.taskStepDone : ""} ${i === stageIdx ? s.taskStepOn : ""}`}>
-                      <span className={s.taskStepDot} />{label}
-                    </div>
-                  ))}
-                </div>
-                <div className={`${s.taskRing} ${indeterminate ? s.taskRingSpin : ""}`}>
-                  <svg viewBox="0 0 64 64" className={s.taskRingSvg}>
-                    <defs>
-                      <linearGradient id="taskGrad" x1="0" y1="0" x2="1" y2="1">
-                        <stop offset="0%" stopColor="var(--accent)" />
-                        <stop offset="100%" stopColor="color-mix(in oklab, var(--accent) 55%, #fff)" />
-                      </linearGradient>
-                    </defs>
-                    <circle className={s.taskRingBg} cx="32" cy="32" r={R} />
-                    <circle className={s.taskRingFg} cx="32" cy="32" r={R}
-                      strokeDasharray={indeterminate ? `${C * 0.28} ${C}` : C}
-                      strokeDashoffset={indeterminate ? 0 : C * (1 - pct / 100)} />
-                  </svg>
-                  <span className={s.taskRingPct}>
-                    {indeterminate ? <span className={s.taskRingDot} /> : `${pct}%`}
-                  </span>
-                </div>
-                <div className={s.taskTitle}>
-                  {progress?.message || (ingesting ? "Preparing thumbnails" : "Analyzing quality, faces & bursts")}
-                </div>
-                <div className={s.taskBar}>
-                  <div className={`${s.taskBarFill} ${indeterminate ? s.taskBarIndet : ""}`}
-                    style={indeterminate ? undefined : { width: `${pct}%` }} />
-                </div>
-                <div className={s.taskMeta}>
-                  {progress?.total ? `${progress.done.toLocaleString()} / ${progress.total.toLocaleString()}` : "starting…"}
-                  {timing?.eta != null && pct < 100 ? ` · ${fmtDur(timing.eta)} left` : ""}
-                </div>
-                <div className={s.taskActions}>
-                  <button className={`${k.btn} ${k.btnGhost}`} onClick={() => setMinimized(true)}>
-                    Minimize
-                  </button>
-                  <button className={`${k.btn} ${k.btnGhost}`} onClick={cancelRun}
-                    disabled={cancelling} style={{ color: "#e5695b" }}
-                    title="Stop this run — imported thumbnails are kept so you can re-run">
-                    {cancelling ? "Cancelling…" : "Cancel"}
-                  </button>
-                </div>
-                <div className={s.taskHint}>Minimize to watch the grid fill while it runs.</div>
-              </>
-            ) : (
-              <>
-                <div className={s.taskIconDone}>✓</div>
-                <div className={s.taskTitle}>Culling done</div>
-                <div className={s.taskMeta}>
-                  {counts.Selected} selected · {counts.Extra} extra · {counts.Rejected} rejected
-                  {lastRun ? ` · ${fmtDur(lastRun.seconds * 1000)}` : ""}
-                </div>
-                <div className={cullWrite && !cullWrite.ok ? s.taskWarn : s.taskCatalog}>
-                  {cullWrite && (cullWrite.ok
-                    ? `Written to your catalog — ${cullWrite.updated} photos`
-                    : `NOT written to your catalog: ${cullWrite.error || "unknown error"}`)}
-                </div>
-                <div className={s.taskActions}>
-                  {/* Write was blocked (Lightroom had the catalog open) -> retry after they
-                      close it, WITHOUT re-culling all the photos. */}
-                  {cullWrite && !cullWrite.ok && (
-                    <button className={`${k.btn} ${k.btnGold}`} onClick={retryWriteCatalog}
-                      disabled={writingCat}>
-                      {writingCat ? "Saving…" : "Save to catalog (close Lightroom first)"}
-                    </button>
-                  )}
-                  {catalogPath && (
-                    <button className={`${k.btn} ${k.btnGhost}`} onClick={openLightroom}>
-                      Open in Lightroom
-                    </button>
-                  )}
-                  <button className={`${k.btn} ${k.btnGhost}`}
-                    onClick={() => { setShowDone(false); setShowCullSettings(true); }}>
-                    Re-cull
-                  </button>
-                  <button className={`${k.btn} ${k.btnGhost}`} onClick={() => setShowDone(false)}>
-                    Review photos
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      )}
+      {/* New Analysis Progress Modal */}
+      <AnalysisProgressModalV2
+        isOpen={showAnalysisModal}
+        onClose={handleAnalysisClose}
+        onMinimize={handleAnalysisMinimize}
+        onCancel={handleAnalysisCancel}
+        onRetry={handleAnalysisRetry}
+        onRestore={handleAnalysisRestoreFromMinimized}
+        isMinimized={analysisMinimized}
+        progress={progress}
+        clusters={clusters}
+        timing={timing}
+        stage={progress?.stage}
+        jobId={jobId}
+        frameCount={frames.length}
+        counts={counts}
+        lastRun={lastRun}
+        cullWrite={cullWrite}
+        catalogPath={catalogPath}
+        analyzedCount={progress?.done}
+        stats={analysisStats}
+        error={jobError}
+      />
 
       {/* Minimized-done indicator: a compact bar with the same next-steps. */}
       {showDone && !inProgress && minimized && (
@@ -580,11 +930,47 @@ export default function CullingReview({ jobId, jobName, onBack }) {
             <span className={s.dRejSeg} style={{ flexGrow: counts.Rejected || 0 }} />
           </div>
 
+          {/* FILES THAT COULD NOT BE READ.
+              Non-blocking on purpose: the cull succeeded for everything else and the
+              photographer should be able to carry on. But the frames are NAMED, because
+              "3 files failed" with no list is not something anyone can act on. Error is
+              kept out of Rejected — Rejected is a judgement about a photograph, Error is
+              a statement about the run. */}
+          {!!errorFrames.length && (
+            <div className={s.errPanel} role="status">
+              <div className={s.errHead}>
+                <span className={s.errDot} aria-hidden="true" />
+                <span className={s.errTitle}>
+                  {errorFrames.length} file{errorFrames.length === 1 ? "" : "s"} could not be read
+                </span>
+              </div>
+              <p className={s.errLead}>
+                These were not culled and no sidecar was written for them. Every other frame
+                was judged normally.
+              </p>
+              <ul className={s.errList}>
+                {errorFrames.slice(0, 12).map((e) => (
+                  <li key={e.frame_id || e.basename} className={s.errRow}>
+                    <span className={s.errName} title={e.path || e.basename}>{e.basename}</span>
+                    <span className={s.errCode}>{e.reason_code}</span>
+                    <span className={s.errStage}>{e.stage}</span>
+                  </li>
+                ))}
+              </ul>
+              {errorFrames.length > 12 && (
+                <div className={s.errMore}>+{errorFrames.length - 12} more</div>
+              )}
+            </div>
+          )}
+
           <div className={s.deckList}>
             {FILTERS.map((f) => {
               const n = f === "All" ? frames.length : counts[f] ?? 0;
               const tone = f === "Selected" ? s.dSel : f === "Extra" ? s.dExt
-                : f === "Rejected" ? s.dRej : s.dNeutral;
+                : f === "Rejected" ? s.dRej : f === "Error" ? s.dErr : s.dNeutral;
+              // Error is hidden until something actually failed — an always-visible
+              // zero would imply the app expects to fail.
+              if (f === "Error" && !n) return null;
               return (
                 <button key={f} className={`${s.deckItem} ${tone} ${filter === f ? s.deckOn : ""}`}
                   onClick={() => setFilter(f)}>

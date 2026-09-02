@@ -14,9 +14,11 @@ from . import intent as intent_mod
 from .classifier import classify
 from .detectors import FrameSignals, analyze_frame
 from .options import CullOptions
+from .partition import (ERROR, ErrorBucket, Manifest, ReasonCode, reconcile)
 from .grouping import GroupConfig, group_frames
 from .ranking_heads import score_in_category
 from .scene import classify_scene
+from .identity import build_person_identities, analyze_coverage, get_unique_persons
 
 log = logging.getLogger("cullandedit.culling")
 
@@ -126,6 +128,11 @@ _WRITE_CULL_TO_CATALOG = os.environ.get("CULLEDIT_WRITE_CULL", "1") == "1"
 # A frame is protected from the blur reject only when the creative look is clear.
 _CREATIVE_PROTECT_MIN = 0.6
 
+# Strict mode makes a broken partition raise instead of repairing. Tests and CI set it;
+# production leaves it off, because a photographer mid-import must not lose a whole shoot
+# to an invariant — the discrepancy is repaired, flagged and logged instead.
+_STRICT_PARTITION = os.environ.get("CULLEDIT_STRICT_PARTITION", "0") == "1"
+
 WORKERS = int(os.environ.get("CULLEDIT_CULL_WORKERS", min(8, max(2, (os.cpu_count() or 4)))))
 
 # Blur rejection. A frame is only treated as a focus FAILURE (-> Rejected) when it
@@ -166,6 +173,14 @@ def cull_job(job: Job, delivery_cap: Optional[int] = None, progress_cb=None,
     # Remember the choice, so a resume or re-cull uses what the photographer last picked.
     job.delivery_cap = cap
 
+    # THE INPUT MANIFEST — enumerated once, frozen, and the thing every later count is
+    # reconciled against. Built from job.frames, which ingest has just asserted covers
+    # every enumerated file.
+    manifest = Manifest.from_paths(f.raw_path for f in job.frames)
+    errors = ErrorBucket()
+    # frame index -> frame_id, so a failure anywhere in the pipeline can name the frame.
+    fid_of: Dict[int, str] = {i: f.frame_id for i, f in enumerate(job.frames)}
+
     # 1) detectors per frame (on previews) — parallel across cores (fast)
     total = len(job.frames)
     signals: Dict[int, FrameSignals] = {}
@@ -175,7 +190,22 @@ def cull_job(job: Job, delivery_cap: Optional[int] = None, progress_cb=None,
                 for i, f in enumerate(job.frames)}
         for fut in as_completed(futs):
             i = futs[fut]
-            signals[i] = fut.result()
+            # PER-FRAME FAULT ISOLATION. `fut.result()` re-raises whatever the worker hit,
+            # and this line had no guard — so a single unreadable frame took down the whole
+            # cull, losing every verdict already computed for the other 5,000 photographs.
+            # One bad file is now one ERROR entry; the run continues.
+            try:
+                signals[i] = fut.result()
+            except Exception as e:                       # noqa: BLE001 — isolate, never abort
+                errors.record(manifest, fid_of[i], stage="analyze_frame",
+                              reason_code=ReasonCode.SCORING_FAILED, exc=e)
+                # A neutral signal keeps the frame's index valid for every downstream
+                # stage (pools, grouping, ranking all index by position). Its bucket is
+                # overwritten by ERROR at reconciliation, so this value is never a verdict.
+                signals[i] = FrameSignals(quality_score=0.5, blink_flag=False,
+                                          focus_flag=False)
+                log.warning("frame %s failed in analyze_frame: %s",
+                            job.frames[i].basename, e)
             done += 1
             if progress_cb and (done % 20 == 0 or done == total):
                 progress_cb("cull", done, total, "Analyzing quality, faces & bursts")
@@ -250,6 +280,52 @@ def cull_job(job: Job, delivery_cap: Optional[int] = None, progress_cb=None,
     for i in range(total):
         signals[i].intent = intents.get(i, intent_mod.DECOR)
 
+    # MOMENT — what specific wedding moment is happening (first kiss, ring exchange,
+    # first dance, toast, etc.). This provides a strong semantic signal that boosts
+    # irreplaceable moments above generic frames of the same scene type.
+    if progress_cb:
+        progress_cb("cull", int(total * 0.88), total, "Identifying key moments")
+    from .moments import classify_moments, moment_weight, is_must_keep
+    moments = classify_moments([f.preview_path for f in job.frames], signals)
+    for i in range(total):
+        signals[i].moment = moments[i].moment
+        signals[i].moment_conf = moments[i].confidence
+        signals[i].moment_weight = moments[i].weight
+        signals[i].moment_must_keep = moments[i].moment in {"first_kiss", "ring_exchange", "vows", "first_dance", "first_look",
+                                                            "dress_reveal", "ceremony_processional", "ceremony_recessional",
+                                                            "toast", "cake_cutting", "bouquet_toss", "sparkler_exit", "confetti_exit"}
+
+    # STAGE 1: SAFETY / COVERAGE PASS — Person identity tracking & coverage analysis
+    # This runs BEFORE quality scoring to identify frames with unique person coverage
+    # that must be protected from rejection.
+    if progress_cb:
+        progress_cb("cull", int(total * 0.89), total, "Analyzing person coverage")
+    try:
+        identities = build_person_identities(signals)
+        coverage_analysis = analyze_coverage(identities, signals)
+        unique_persons = get_unique_persons(coverage_analysis, signals)
+
+        # Store coverage info on signals for later use in classifier
+        for frame_idx, cov in coverage_analysis.items():
+            sig = signals[frame_idx]
+            sig.coverage_protected = cov.get("unique_person", False)
+            sig.unique_person_ids = cov.get("only_usable_for", [])
+            sig.unique_person_count = cov.get("unique_person_count", 0)
+            sig.person_coverage_quality = cov.get("person_coverage_quality", 0.0)
+            # Also store all person IDs in this frame for group analysis
+            sig.all_person_ids = cov.get("all_person_ids", [])
+
+        log.info("Job %s: %d unique persons tracked, %d frames with unique coverage",
+                 job.id, len(identities), sum(1 for c in coverage_analysis.values() if c.get("unique_person")))
+    except Exception as e:  # noqa: BLE001
+        log.warning("Person identity tracking failed: %s", e)
+        for i in range(total):
+            signals[i].coverage_protected = False
+            signals[i].unique_person_ids = []
+            signals[i].unique_person_count = 0
+            signals[i].person_coverage_quality = 0.0
+            signals[i].all_person_ids = []
+
     # Percentile-rank sharpness WITHIN each intent pool, not across the whole shoot.
     #
     # This was the bug that binned detail work. `sharpness` is the FACE CROP when a face
@@ -321,6 +397,17 @@ def cull_job(job: Job, delivery_cap: Optional[int] = None, progress_cb=None,
         # VISION FUSION (spec §12) — blend the enabled vision-module signals (blur/composition/
         # pose/subject/face-quality/eye/event) into the ranking score. No-op if none are present.
         _vision_fuse(sig)
+        # MOMENT BOOST — irreplaceable moments (first kiss, ring exchange, first dance, etc.)
+        # get a ranking boost so they rise above generic frames of the same scene. The boost is
+        # multiplicative on the aesthetic score, capped so a technically failed frame still fails.
+        moment_w = getattr(sig, "moment_weight", 0.3)
+        if moment_w > 0.3:
+            # Boost scales with moment weight: 0.3->1.0x, 0.5->1.15x, 0.8->1.3x, 1.0->1.4x
+            boost = 1.0 + 0.4 * (moment_w - 0.3) / 0.7
+            sig.aesthetic = float(np.clip(sig.aesthetic * boost, 0.0, 1.0))
+            # Must-keep moments get an extra nudge to ensure they win their burst
+            if getattr(sig, "moment_must_keep", False):
+                sig.aesthetic = float(np.clip(sig.aesthetic + 0.08, 0.0, 1.0))
         # Ranking uses the aesthetic score; the quality GATE still uses quality_score.
         sig.quality_score = round(float(np.clip(sig.aesthetic, 0.0, 1.0)), 4)
 
@@ -354,6 +441,28 @@ def cull_job(job: Job, delivery_cap: Optional[int] = None, progress_cb=None,
             if signals[i].focus_flag and getattr(signals[i], "creative_score", 0.0) >= _CREATIVE_PROTECT_MIN:
                 signals[i].focus_flag = False
 
+    # Temporal consistency: ensure consistent scoring within bursts
+    # Frames in the same burst should have similar quality scores; inconsistent
+    # bursts get a slight penalty to favor more coherent groups.
+    from .temporal import apply_temporal_consistency
+    if opts.detect_duplicates:
+        adjusted_scores = apply_temporal_consistency(signals, groups)
+        for idx, score in adjusted_scores.items():
+            signals[idx].quality_score = score
+
+    # 5-LEVEL DUPLICATE ANALYSIS — analyze duplicate relationships within groups
+    if opts.detect_duplicates:
+        from .grouping import analyze_duplicate_levels
+        gcfg = GroupConfig(phash_max_hamming=opts.dupe_phash,
+                           embed_min_cosine=opts.dupe_cosine,
+                           time_max_gap_s=opts.dupe_gap_s,
+                           scene_aware=_MODULAR_CULL)
+        duplicate_analyses = analyze_duplicate_levels(signals, groups, gcfg)
+        job.clusters = {**job.clusters, "duplicate_analysis": {
+            f"{a}-{b}": {"level": d.level, "confidence": d.confidence, "reasons": d.reasons}
+            for (a, b), d in duplicate_analyses.items()
+        }}
+
     # 3) three-bucket classification (cap constrains Selected only)
     if progress_cb:
         progress_cb("cull", int(total * 0.97), total, "Choosing keepers")
@@ -366,13 +475,67 @@ def cull_job(job: Job, delivery_cap: Optional[int] = None, progress_cb=None,
                        strict=opts.strict, meta=meta,
                        headline_faces_only=bool(opts.profile.expect_faces))
 
+    # EVENT-SPECIFIC PRIORITY ADJUSTMENTS — apply event-type specific weights
+    if progress_cb:
+        progress_cb("cull", int(total * 0.98), total, "Applying event priorities")
+    from .event_priority import apply_event_priorities
+    apply_event_priorities(signals, results, opts.profile.key)
+
+    # STAGE 5: FINAL COVERAGE AUDIT — mandatory pass to restore missing meaningful coverage
+    if progress_cb:
+        progress_cb("cull", int(total * 0.99), total, "Final coverage audit")
+    from .audit import run_final_coverage_audit
+    audit_report = run_final_coverage_audit(signals, results, groups)
+    # Store audit report on job for debugging/telemetry
+    job.clusters = {**job.clusters, "coverage_audit": {
+        "gaps_found": len(audit_report.gaps_found),
+        "frames_restored": len(audit_report.frames_restored),
+        "restored_details": audit_report.frames_restored_details,
+        "original_selected": audit_report.original_selected,
+        "final_selected": audit_report.final_selected,
+    }}
+
+    # DIVERSITY BALANCING — ensure final selection has variety across people, groups, etc.
+    if progress_cb:
+        progress_cb("cull", total, total, "Balancing diversity")
+    from .audit import run_diversity_balancing
+    diversity_metrics, diversity_promotions = run_diversity_balancing(signals, results, groups)
+    job.clusters = {**job.clusters, "diversity_balancing": {
+        "metrics": {
+            "person_diversity": diversity_metrics.person_diversity,
+            "group_diversity": diversity_metrics.group_diversity,
+            "expression_diversity": diversity_metrics.expression_diversity,
+            "action_diversity": diversity_metrics.action_diversity,
+            "location_diversity": diversity_metrics.location_diversity,
+            "angle_diversity": diversity_metrics.angle_diversity,
+            "event_stage_diversity": diversity_metrics.event_stage_diversity,
+        },
+        "promotions": diversity_promotions,
+    }}
+
     # The photographer's colour labels are HARD instructions — read once, applied strictly.
     color_labels = _read_color_labels(job.catalog_path)
     n_forced_sel = n_forced_rej = 0
 
-    counts = {"Selected": 0, "Extra": 0, "Rejected": 0}
+    assignments: Dict[str, str] = {}
     for i, f in enumerate(job.frames):
-        r = results[i]
+        fid = fid_of[i]
+        # A frame already in ERROR never gets a verdict — it was never scored, so there is
+        # nothing to judge. Skipping here is what keeps ERROR and the verdict buckets
+        # disjoint rather than relying on a later cleanup.
+        if fid in errors:
+            f.bucket, f.reason = ERROR, "Could not be read or scored"
+            continue
+        # `results` is a dict keyed by frame index; a missing key used to raise KeyError
+        # and kill the run. It is a reconciliation condition, not a local error — leave the
+        # frame unassigned and let `reconcile` name it rather than papering over it here.
+        r = results.get(i)
+        if r is None:
+            errors.record(manifest, fid, stage="classify",
+                          reason_code=ReasonCode.UNACCOUNTED,
+                          exc="classifier returned no result for this frame")
+            f.bucket, f.reason = ERROR, "Could not be read or scored"
+            continue
         f.quality_score = r.quality_score
         f.blink_flag = r.blink_flag
         f.focus_flag = r.focus_flag
@@ -387,13 +550,35 @@ def cull_job(job: Job, delivery_cap: Optional[int] = None, progress_cb=None,
         elif lbl in _LABEL_SELECT and f.bucket != "Selected":
             f.bucket, f.reason = "Selected", f"{lbl} label — you marked this a keeper"
             n_forced_sel += 1
-        counts[f.bucket] += 1
+        assignments[fid] = f.bucket
     if n_forced_sel or n_forced_rej:
         log.info("Job %s: colour labels forced %d Selected, %d Rejected",
                  job.id, n_forced_sel, n_forced_rej)
 
+    # TERMINAL RECONCILIATION — before a single sidecar is written.
+    #
+    # `counts[f.bucket] += 1` used to be the only tally, and it both assumed every frame
+    # had reached a bucket and raised KeyError on any value outside the three literals.
+    # The four buckets are now checked to cover the manifest exactly and to be pairwise
+    # disjoint. In production an unaccounted frame is swept to ERROR/UNACCOUNTED and
+    # flagged rather than absorbed; under strict_partition it raises.
+    report = reconcile(manifest, assignments, errors,
+                       strict_partition=_STRICT_PARTITION)
+    counts = report.counts
+    # A frame swept up by `reconcile` needs its bucket brought into line with the report.
+    for i, f in enumerate(job.frames):
+        if fid_of[i] in errors and f.bucket != ERROR:
+            f.bucket, f.reason = ERROR, "Unaccounted for during the run"
+
     job.state = JobState.CULLED.value
-    job.clusters = {**job.clusters, "cull_counts": counts}
+    job.clusters = {**job.clusters, "cull_counts": counts,
+                    "cull_errors": errors.to_list(),
+                    "partition_repaired": report.partition_repaired}
+    if report.partition_repaired:
+        log.error("Job %s: bucket partition REPAIRED — %d frame(s) swept to ERROR",
+                  job.id, len(report.repaired_ids))
+    if len(errors):
+        log.warning("Job %s: %d frame(s) ended in ERROR", job.id, len(errors))
     job.save()
     log.info("Job %s culled: %s", job.id, counts)
 
@@ -404,9 +589,15 @@ def cull_job(job: Job, delivery_cap: Optional[int] = None, progress_cb=None,
     # This must NEVER fail the cull: the cull itself is done and saved above, and a
     # locked catalog (Lightroom open) is an ordinary, recoverable situation — it is
     # reported on the job and the photographer can write again later.
+    # A frame in ERROR could not be READ. Writing a sidecar next to it would be a claim
+    # about a photograph we never saw, and `write_cull_sidecars` would happily create one
+    # from a bucket we invented. Both writers therefore see only frames that reached a real
+    # verdict. This is also what verification item 8 asserts.
+    writable_frames = [f for f in job.frames if f.bucket != ERROR]
+
     if getattr(job, "catalog_path", None) and _WRITE_CULL_TO_CATALOG:
         try:
-            report = write_cull_to_catalog(job.catalog_path, job.frames,
+            report = write_cull_to_catalog(job.catalog_path, writable_frames,
                                            progress_cb=progress_cb,
                                            color_labels=job.color_labels)
         except Exception as e:                       # noqa: BLE001 — see above
@@ -423,7 +614,7 @@ def cull_job(job: Job, delivery_cap: Optional[int] = None, progress_cb=None,
         # shows up when the photographer adds the folder. Never fails the cull.
         try:
             from ..delivery.catalog_write import write_cull_sidecars
-            report = write_cull_sidecars(job.frames, color_labels=job.color_labels,
+            report = write_cull_sidecars(writable_frames, color_labels=job.color_labels,
                                          progress_cb=progress_cb)
             log.info("Cull written as %d XMP sidecars (%d errors)",
                      report.get("written", 0), report.get("errors", 0))

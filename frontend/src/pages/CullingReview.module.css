@@ -635,3 +635,56 @@
   opacity: 0; transition: opacity 0.12s var(--ease);
 }
 .tile:hover .tileReason { opacity: 1; }
+
+/* ============================================================================
+   FILES THAT COULD NOT BE READ
+   ----------------------------------------------------------------------------
+   Built from the current spectrum tokens — --surface / --line / --red — not from
+   the retired Pure Graphite palette, so it belongs to the app rather than being
+   the one element from an older design. --brand is deliberately not used here.
+
+   Non-blocking by construction: it is a panel in the flow, not a modal and not a
+   banner that must be dismissed. Red is the status colour only — the surface stays
+   the ordinary panel dark, because a red-filled block reads as "the run failed"
+   when in fact everything else succeeded.
+   ========================================================================= */
+.errPanel {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface, #101216);
+  border: 1px solid color-mix(in oklab, var(--red, #ef4444) 32%, transparent);
+}
+.errHead { display: flex; align-items: center; gap: 8px; }
+.errDot {
+  width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+  background: var(--red, #ef4444);
+}
+.errTitle { font-size: 13px; font-weight: 650; color: var(--ink, #f4f5f7); }
+.errLead {
+  margin: 6px 0 10px; font-size: 12px; line-height: 1.5;
+  color: var(--ink-2, #9a9da8);
+}
+.errList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.errRow {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center; gap: 10px;
+  padding: 5px 8px; border-radius: 6px;
+  background: color-mix(in oklab, var(--red, #ef4444) 6%, transparent);
+  font-size: 12px;
+}
+.errName {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--ink, #f4f5f7);
+}
+/* The reason code is the actionable half — it says WHAT went wrong. */
+.errCode {
+  font-size: 10px; font-weight: 700; letter-spacing: 0.08em;
+  color: var(--red, #ef4444); white-space: nowrap;
+}
+/* The stage is context, so it recedes. */
+.errStage { font-size: 11px; color: var(--ink-3, #676b77); white-space: nowrap; }
+.errMore { margin-top: 8px; font-size: 11.5px; color: var(--ink-3, #676b77); }
+
+/* deck chip for the Error filter */
+.dErr .deckDot { background: var(--red, #ef4444); }

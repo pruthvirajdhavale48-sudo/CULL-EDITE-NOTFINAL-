@@ -66,6 +66,16 @@ def _eyedrop(f) -> None:
         log.debug("eyedropper failed for %s: %s", f.basename, ex)
 
 
+def _identity_key(path: Path):
+    """Filesystem identity for dedup — shared with the cull's input manifest.
+
+    Imported lazily so this module keeps no import-time dependency on the culling
+    package (ingest must work with culling absent, e.g. in a metadata-only run).
+    """
+    from ..culling.partition import _identity_key as _k
+    return _k(path)
+
+
 def _dedup_copies(paths: List[Path]) -> List[Path]:
     """Collapse identical COPIES of the same RAW that live in multiple sub-folders.
 
@@ -463,8 +473,14 @@ def ingest_job(job: Job, extract_previews: bool = True, progress_cb=None) -> Job
     _seen = set()
     for _f in all_folders:
         for _p in discover_raws(Path(_f)):
-            if str(_p) not in _seen:
-                _seen.add(str(_p))
+            # Dedup on FILESYSTEM IDENTITY, not on the path string. Two folders in
+            # `all_folders` can reach one file by different spellings — a symlinked card
+            # folder, or `IMG_1.CR3` and `img_1.cr3` on a case-insensitive volume, which
+            # macOS's realpath does NOT fold. A string key let those through as two
+            # frames of the same photograph, and the cull then judged one photo twice.
+            _k = _identity_key(_p)
+            if _k not in _seen:
+                _seen.add(_k)
                 raws.append(_p)
 
     # Catalog Filters (star rating / colour label / flag / camera / file type):
@@ -535,6 +551,26 @@ def ingest_job(job: Job, extract_previews: bool = True, progress_cb=None) -> Job
 
     frames = [f for part in results if part for f in part]
     job.frames = frames
+
+    # INGEST MUST NOT LOSE A FILE, AND MUST SAY SO IF IT EVER DOES.
+    #
+    # Every enumerated raw is expected to come back as a frame: the chunk executor already
+    # substitutes `exif.build_frame(rp, {})` for every path in a chunk that failed, so an
+    # EXIF or preview failure still yields a record. That guarantee is load-bearing for the
+    # cull's partition check — the manifest is built from these frames — but it is a
+    # guarantee made by code three call-frames away, and nothing checked it.
+    #
+    # The `continue`s in the preview-cache and fast-thumbnail scans are deliberately left
+    # alone (they skip CACHE entries, not frames). This assertion is what makes that safe:
+    # if any of them ever starts skipping a frame instead, the run fails loudly here rather
+    # than quietly delivering a shorter shoot.
+    if len(job.frames) != len(raws):
+        got = {f.raw_path for f in job.frames}
+        lost = [str(p) for p in raws if str(p) not in got]
+        raise RuntimeError(
+            f"ingest lost {len(raws) - len(job.frames)} of {len(raws)} enumerated files "
+            f"(frames={len(job.frames)}). First missing: {lost[:5]}"
+        )
 
     if progress_cb:
         progress_cb("cluster", total, total, "Clustering lighting sessions")

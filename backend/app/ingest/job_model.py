@@ -137,6 +137,10 @@ class WBAsShot:
     color_temp_as_shot: Optional[float] = None      # -ColorTempAsShot (Kelvin)
     color_temp_measured: Optional[float] = None     # -ColorTempMeasured (Kelvin)
     rggb_levels_as_shot: Optional[List[float]] = None  # -WB_RGGBLevelsAsShot
+    # Catalog's as-shot tint (from Lightroom develop settings). Used as fallback when
+    # RAW-derived tint is unavailable. This preserves per-photo tint variation from
+    # the photographer's original edit metadata.
+    color_tint_as_shot: Optional[float] = None
 
     # Temperature AND Tint computed from the RAW's own neutral + the camera's sensor
     # matrix (app/wb/kelvin.py) — the way Lightroom derives them.
@@ -230,15 +234,34 @@ class Frame:
         """
         return hashlib.md5(self.raw_path.encode("utf-8")).hexdigest()[:12]
 
+    @property
+    def frame_id(self) -> str:
+        """Identity used by the cull's input manifest and bucket reconciliation.
+
+        Deliberately NOT `uid`. `uid` is md5 of the raw_path AS GIVEN and is already load-
+        bearing for the preview index and the bucket endpoint, so its value must not move.
+        `frame_id` is sha256 of the RESOLVED path, which is what makes two spellings of one
+        file (symlink, hard link, case variant on a case-insensitive volume) agree — the
+        property the partition check depends on.
+
+        The one definition lives in `culling.partition.frame_id_for`; this only forwards to
+        it, so the manifest and the frames can never drift apart. Computed, never stored,
+        so jobs saved before this existed get it for free.
+        """
+        from ..culling.partition import frame_id_for
+        return frame_id_for(self.raw_path)
+
     def to_dict(self) -> dict:
         d = asdict(self)
         d["uid"] = self.uid
+        d["frame_id"] = self.frame_id
         return d
 
     @staticmethod
     def from_dict(d: dict) -> "Frame":
         d = dict(d)
         d.pop("uid", None)          # computed from raw_path, never read back
+        d.pop("frame_id", None)     # likewise — recomputed from the resolved raw_path
         wb = WBAsShot(**(d.pop("wb", {}) or {}))
         return Frame(wb=wb, **d)
 

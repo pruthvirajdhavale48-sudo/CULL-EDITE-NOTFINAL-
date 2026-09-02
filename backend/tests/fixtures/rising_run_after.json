@@ -1,0 +1,760 @@
+{
+  "buckets": {
+    "001f0d09977c9838": {
+      "basename": "IMG_8681",
+      "bucket": "Rejected"
+    },
+    "017a63be099b58c0": {
+      "basename": "IMG_8397",
+      "bucket": "Selected"
+    },
+    "0182b4f330887e9e": {
+      "basename": "IMG_8364",
+      "bucket": "Selected"
+    },
+    "026034e28fee9d38": {
+      "basename": "IMG_8362",
+      "bucket": "Rejected"
+    },
+    "028dffb16cc9dea7": {
+      "basename": "IMG_8337",
+      "bucket": "Rejected"
+    },
+    "03a7d3896896f016": {
+      "basename": "IMG_8842",
+      "bucket": "Selected"
+    },
+    "04199853430dca98": {
+      "basename": "IMG_8380",
+      "bucket": "Selected"
+    },
+    "044157f16fb8ced0": {
+      "basename": "IMG_8395",
+      "bucket": "Selected"
+    },
+    "04929b4abd70519a": {
+      "basename": "IMG_8705",
+      "bucket": "Rejected"
+    },
+    "04e6fe327e094373": {
+      "basename": "IMG_8606",
+      "bucket": "Rejected"
+    },
+    "0571162d43106b86": {
+      "basename": "IMG_8686",
+      "bucket": "Rejected"
+    },
+    "05edd42edcfc93ce": {
+      "basename": "IMG_8738",
+      "bucket": "Selected"
+    },
+    "0782f2b63fca9f04": {
+      "basename": "IMG_8349",
+      "bucket": "Selected"
+    },
+    "08ea5be35251a991": {
+      "basename": "IMG_8410",
+      "bucket": "Rejected"
+    },
+    "09e05658c46977d4": {
+      "basename": "IMG_8694",
+      "bucket": "Selected"
+    },
+    "0a31626b8653f1aa": {
+      "basename": "IMG_8528",
+      "bucket": "Rejected"
+    },
+    "0ad622e6dbc8648b": {
+      "basename": "IMG_8372",
+      "bucket": "Rejected"
+    },
+    "0dc6556224a08188": {
+      "basename": "IMG_8851",
+      "bucket": "Rejected"
+    },
+    "0fed8356545cc2e2": {
+      "basename": "IMG_8575",
+      "bucket": "Rejected"
+    },
+    "111018dd191adcfe": {
+      "basename": "IMG_8815",
+      "bucket": "Rejected"
+    },
+    "14da51e1cf0f571e": {
+      "basename": "IMG_8732",
+      "bucket": "Selected"
+    },
+    "172271d5f46ff173": {
+      "basename": "IMG_8617",
+      "bucket": "Selected"
+    },
+    "179841c274fc34c5": {
+      "basename": "IMG_8439",
+      "bucket": "Selected"
+    },
+    "18dcb685e2d64ab4": {
+      "basename": "IMG_8534",
+      "bucket": "Selected"
+    },
+    "19282d824df8037f": {
+      "basename": "IMG_8368",
+      "bucket": "Rejected"
+    },
+    "1b57a13a0b571c09": {
+      "basename": "IMG_8774",
+      "bucket": "Selected"
+    },
+    "1c6fd7e41ffdc17f": {
+      "basename": "IMG_8347",
+      "bucket": "Selected"
+    },
+    "1e697bdb33a0dab2": {
+      "basename": "IMG_8366",
+      "bucket": "Rejected"
+    },
+    "1e9dcd0db31a74fa": {
+      "basename": "IMG_8709",
+      "bucket": "Extra"
+    },
+    "1f128b1cb51911ba": {
+      "basename": "IMG_8710",
+      "bucket": "Rejected"
+    },
+    "1fd2c14820f68e65": {
+      "basename": "IMG_8356",
+      "bucket": "Selected"
+    },
+    "20fbbc0701acd917": {
+      "basename": "IMG_8457",
+      "bucket": "Rejected"
+    },
+    "24cd6e268b312aac": {
+      "basename": "IMG_8388",
+      "bucket": "Rejected"
+    },
+    "2593efe791b9feea": {
+      "basename": "IMG_8389",
+      "bucket": "Rejected"
+    },
+    "25a6e43b348329db": {
+      "basename": "IMG_8486",
+      "bucket": "Selected"
+    },
+    "2606e78e791e8247": {
+      "basename": "IMG_8633",
+      "bucket": "Extra"
+    },
+    "2654a0b528fb5e94": {
+      "basename": "IMG_8724",
+      "bucket": "Selected"
+    },
+    "28bab77bb601cf33": {
+      "basename": "IMG_8413",
+      "bucket": "Rejected"
+    },
+    "29dc77e4abdba0e7": {
+      "basename": "IMG_8385",
+      "bucket": "Rejected"
+    },
+    "2a70716adf663334": {
+      "basename": "IMG_8733",
+      "bucket": "Extra"
+    },
+    "2a9c80da67a2f421": {
+      "basename": "IMG_8822",
+      "bucket": "Selected"
+    },
+    "2b0d5c216eb1fd75": {
+      "basename": "IMG_8379",
+      "bucket": "Selected"
+    },
+    "2db349bee80d13bd": {
+      "basename": "IMG_8648",
+      "bucket": "Rejected"
+    },
+    "2f98e0f643fb3271": {
+      "basename": "IMG_8423",
+      "bucket": "Rejected"
+    },
+    "303fe8a3c7f3ff27": {
+      "basename": "IMG_8391",
+      "bucket": "Rejected"
+    },
+    "31acb3a7348c6db1": {
+      "basename": "IMG_8555",
+      "bucket": "Rejected"
+    },
+    "31add43854a30ad3": {
+      "basename": "IMG_8739",
+      "bucket": "Extra"
+    },
+    "329cb02d30cda02e": {
+      "basename": "IMG_8354",
+      "bucket": "Selected"
+    },
+    "3363230b6865d1ef": {
+      "basename": "IMG_8625",
+      "bucket": "Selected"
+    },
+    "380977fce63fb3c9": {
+      "basename": "IMG_8522",
+      "bucket": "Rejected"
+    },
+    "389558e8db9ff797": {
+      "basename": "IMG_8339",
+      "bucket": "Rejected"
+    },
+    "3bdef4feb95deb13": {
+      "basename": "IMG_8533",
+      "bucket": "Selected"
+    },
+    "3c5b47fc72894fc3": {
+      "basename": "IMG_8641",
+      "bucket": "Rejected"
+    },
+    "3e7a4b3507408e53": {
+      "basename": "IMG_8464",
+      "bucket": "Selected"
+    },
+    "3ea3e60540408ca7": {
+      "basename": "IMG_8352",
+      "bucket": "Rejected"
+    },
+    "41e3718d2418a30a": {
+      "basename": "IMG_8525",
+      "bucket": "Rejected"
+    },
+    "42fd174c4f4e4121": {
+      "basename": "IMG_8689",
+      "bucket": "Rejected"
+    },
+    "43d5e4e97c601cf5": {
+      "basename": "IMG_8817",
+      "bucket": "Rejected"
+    },
+    "45a3aa95f2350925": {
+      "basename": "IMG_8673",
+      "bucket": "Selected"
+    },
+    "45d80cde4adbac1b": {
+      "basename": "IMG_8503",
+      "bucket": "Rejected"
+    },
+    "466a03c458e9ee81": {
+      "basename": "IMG_8509",
+      "bucket": "Rejected"
+    },
+    "493150d6e4aa091f": {
+      "basename": "IMG_8603",
+      "bucket": "Rejected"
+    },
+    "4a5d653f56344a99": {
+      "basename": "IMG_8707",
+      "bucket": "Rejected"
+    },
+    "4afeda446bce84ff": {
+      "basename": "IMG_8611",
+      "bucket": "Selected"
+    },
+    "4c56c739d7016059": {
+      "basename": "IMG_8721",
+      "bucket": "Rejected"
+    },
+    "4d1e27c475257666": {
+      "basename": "IMG_8810",
+      "bucket": "Rejected"
+    },
+    "4da02189a5a809ff": {
+      "basename": "IMG_8805",
+      "bucket": "Rejected"
+    },
+    "518985136cecee8b": {
+      "basename": "IMG_8360",
+      "bucket": "Rejected"
+    },
+    "52167f5b316b3b97": {
+      "basename": "IMG_8334",
+      "bucket": "Selected"
+    },
+    "546ac77ef4e570ad": {
+      "basename": "IMG_8753",
+      "bucket": "Selected"
+    },
+    "563147abd75268d2": {
+      "basename": "IMG_8404",
+      "bucket": "Selected"
+    },
+    "56e2401258148d17": {
+      "basename": "IMG_8636",
+      "bucket": "Selected"
+    },
+    "5a84fd085f7d6024": {
+      "basename": "IMG_8446",
+      "bucket": "Rejected"
+    },
+    "5b90d2ce9e4716df": {
+      "basename": "IMG_8749",
+      "bucket": "Rejected"
+    },
+    "5be3317468bbe635": {
+      "basename": "IMG_8401",
+      "bucket": "Selected"
+    },
+    "5c71b40470bee811": {
+      "basename": "IMG_8807",
+      "bucket": "Rejected"
+    },
+    "5cc3823a8896644c": {
+      "basename": "IMG_8518",
+      "bucket": "Rejected"
+    },
+    "61e8fea6d04fe545": {
+      "basename": "IMG_8361",
+      "bucket": "Rejected"
+    },
+    "63655a3a25499a70": {
+      "basename": "IMG_8781",
+      "bucket": "Rejected"
+    },
+    "6471fae033b583a4": {
+      "basename": "IMG_8785",
+      "bucket": "Selected"
+    },
+    "65f619815e67057d": {
+      "basename": "IMG_8414",
+      "bucket": "Rejected"
+    },
+    "68750457b63e4361": {
+      "basename": "IMG_8543",
+      "bucket": "Selected"
+    },
+    "6c05d1bb48de2626": {
+      "basename": "IMG_8374",
+      "bucket": "Selected"
+    },
+    "6c8f533e4b235535": {
+      "basename": "IMG_8697",
+      "bucket": "Selected"
+    },
+    "6cbd4118b86bb642": {
+      "basename": "IMG_8377",
+      "bucket": "Selected"
+    },
+    "6eb851297b08feff": {
+      "basename": "IMG_8833",
+      "bucket": "Rejected"
+    },
+    "7025e7af711a69b0": {
+      "basename": "IMG_8634",
+      "bucket": "Selected"
+    },
+    "708e5745e455ac7c": {
+      "basename": "IMG_8478",
+      "bucket": "Selected"
+    },
+    "709142819b9c0d8b": {
+      "basename": "IMG_8778",
+      "bucket": "Rejected"
+    },
+    "72767eea7f9fa216": {
+      "basename": "IMG_8682",
+      "bucket": "Rejected"
+    },
+    "73657a99d67363ec": {
+      "basename": "IMG_8818",
+      "bucket": "Rejected"
+    },
+    "749f737235cb928b": {
+      "basename": "IMG_8358",
+      "bucket": "Rejected"
+    },
+    "75bf83b57d66e5e6": {
+      "basename": "IMG_8566",
+      "bucket": "Selected"
+    },
+    "79cca2e8b40560dc": {
+      "basename": "IMG_8812",
+      "bucket": "Rejected"
+    },
+    "7ae510f49fb4f5a2": {
+      "basename": "IMG_8408",
+      "bucket": "Selected"
+    },
+    "7ddb7e08ff2f1501": {
+      "basename": "IMG_8573",
+      "bucket": "Rejected"
+    },
+    "7e236a2c61bda440": {
+      "basename": "IMG_8644",
+      "bucket": "Rejected"
+    },
+    "7eb04207a7069f64": {
+      "basename": "IMG_8849",
+      "bucket": "Rejected"
+    },
+    "7eb5a39e843202bd": {
+      "basename": "IMG_8734",
+      "bucket": "Selected"
+    },
+    "81ca3a13422b5369": {
+      "basename": "IMG_8599",
+      "bucket": "Rejected"
+    },
+    "820bcc0f0a458626": {
+      "basename": "IMG_8736",
+      "bucket": "Selected"
+    },
+    "82609c4076ff00e0": {
+      "basename": "IMG_8825",
+      "bucket": "Extra"
+    },
+    "82ab12c5e178698e": {
+      "basename": "IMG_8382",
+      "bucket": "Rejected"
+    },
+    "82d8f74284e3249b": {
+      "basename": "IMG_8494",
+      "bucket": "Rejected"
+    },
+    "83fc55255f0adb0e": {
+      "basename": "IMG_8400",
+      "bucket": "Selected"
+    },
+    "84bbae260f8047ed": {
+      "basename": "IMG_8595",
+      "bucket": "Rejected"
+    },
+    "8532e56ee8a06c8f": {
+      "basename": "IMG_8692",
+      "bucket": "Rejected"
+    },
+    "865f846448b3134f": {
+      "basename": "IMG_8831",
+      "bucket": "Rejected"
+    },
+    "86a0e3a5c8b81d46": {
+      "basename": "IMG_8399",
+      "bucket": "Selected"
+    },
+    "8736866be279b182": {
+      "basename": "IMG_8662",
+      "bucket": "Extra"
+    },
+    "8762c480be8cac65": {
+      "basename": "IMG_8706",
+      "bucket": "Selected"
+    },
+    "89424958be1f21e1": {
+      "basename": "IMG_8353",
+      "bucket": "Selected"
+    },
+    "8a79977094979ddd": {
+      "basename": "IMG_8398",
+      "bucket": "Selected"
+    },
+    "8b3325d0fdc7c60b": {
+      "basename": "IMG_8574",
+      "bucket": "Rejected"
+    },
+    "8c873b9768acab12": {
+      "basename": "IMG_8601",
+      "bucket": "Rejected"
+    },
+    "9035184fb3cc2c33": {
+      "basename": "IMG_8628",
+      "bucket": "Selected"
+    },
+    "9279621c3d362821": {
+      "basename": "IMG_8384",
+      "bucket": "Rejected"
+    },
+    "927bb6f338d6e671": {
+      "basename": "IMG_8563",
+      "bucket": "Rejected"
+    },
+    "9280569534433b1e": {
+      "basename": "IMG_8386",
+      "bucket": "Rejected"
+    },
+    "98a3278ca9393776": {
+      "basename": "IMG_8350",
+      "bucket": "Selected"
+    },
+    "98a640a0c1b9c304": {
+      "basename": "IMG_8695",
+      "bucket": "Selected"
+    },
+    "98aa18e374795f64": {
+      "basename": "IMG_8726",
+      "bucket": "Extra"
+    },
+    "9a5d56e1449316e8": {
+      "basename": "IMG_8392",
+      "bucket": "Selected"
+    },
+    "9cb781219fe9d24e": {
+      "basename": "IMG_8373",
+      "bucket": "Rejected"
+    },
+    "9ede142c5dc4a87a": {
+      "basename": "IMG_8460",
+      "bucket": "Rejected"
+    },
+    "a6074f59f93f783e": {
+      "basename": "IMG_8357",
+      "bucket": "Rejected"
+    },
+    "a6afc86776c2229e": {
+      "basename": "IMG_8668",
+      "bucket": "Selected"
+    },
+    "a9c559ce59ed53ff": {
+      "basename": "IMG_8751",
+      "bucket": "Rejected"
+    },
+    "aae3e615f04f6dc1": {
+      "basename": "IMG_8466",
+      "bucket": "Selected"
+    },
+    "abe04789e54e39d4": {
+      "basename": "IMG_8551",
+      "bucket": "Selected"
+    },
+    "ac50ae60825b5754": {
+      "basename": "IMG_8526",
+      "bucket": "Rejected"
+    },
+    "ac8d3e9f5a492d1d": {
+      "basename": "IMG_8346",
+      "bucket": "Rejected"
+    },
+    "af91794772acce3e": {
+      "basename": "IMG_8631",
+      "bucket": "Selected"
+    },
+    "b784402dc264ffe5": {
+      "basename": "IMG_8885",
+      "bucket": "Rejected"
+    },
+    "b78633fd3cfa1321": {
+      "basename": "IMG_8824",
+      "bucket": "Selected"
+    },
+    "b8b34137089c5a7e": {
+      "basename": "IMG_8745",
+      "bucket": "Rejected"
+    },
+    "b90de89b569b9dc4": {
+      "basename": "IMG_8720",
+      "bucket": "Selected"
+    },
+    "b94a64b366a088b1": {
+      "basename": "IMG_8437",
+      "bucket": "Rejected"
+    },
+    "ba7bcbf2407d24aa": {
+      "basename": "IMG_8510",
+      "bucket": "Selected"
+    },
+    "bc0fffff820b14c8": {
+      "basename": "IMG_8687",
+      "bucket": "Rejected"
+    },
+    "bd09cbc19e52df7d": {
+      "basename": "IMG_8438",
+      "bucket": "Selected"
+    },
+    "bd74ddbdf4d0a040": {
+      "basename": "IMG_8624",
+      "bucket": "Selected"
+    },
+    "beb7b4f7d5a042d9": {
+      "basename": "IMG_8394",
+      "bucket": "Selected"
+    },
+    "c10193989cad73ef": {
+      "basename": "IMG_8406",
+      "bucket": "Rejected"
+    },
+    "c380a897fa05b9c6": {
+      "basename": "IMG_8341",
+      "bucket": "Selected"
+    },
+    "c4f034c6dcf52651": {
+      "basename": "IMG_8567",
+      "bucket": "Selected"
+    },
+    "c59922ed99d30fc7": {
+      "basename": "IMG_8433",
+      "bucket": "Rejected"
+    },
+    "c774ff778285cfde": {
+      "basename": "IMG_8340",
+      "bucket": "Selected"
+    },
+    "c97367d257cc829d": {
+      "basename": "IMG_8351",
+      "bucket": "Selected"
+    },
+    "cc740d421abbaf7a": {
+      "basename": "IMG_8387",
+      "bucket": "Rejected"
+    },
+    "cda63107f599e96a": {
+      "basename": "IMG_8512",
+      "bucket": "Selected"
+    },
+    "cddae29c3ef8473a": {
+      "basename": "IMG_8432",
+      "bucket": "Selected"
+    },
+    "cf40f5ebffaa4d74": {
+      "basename": "IMG_8782",
+      "bucket": "Rejected"
+    },
+    "d198bfd04ed25c62": {
+      "basename": "IMG_8507",
+      "bucket": "Rejected"
+    },
+    "d358c0f710fec295": {
+      "basename": "IMG_8652",
+      "bucket": "Rejected"
+    },
+    "d35fcff6c991b8e8": {
+      "basename": "IMG_8657",
+      "bucket": "Rejected"
+    },
+    "d36a94783f26b2dc": {
+      "basename": "IMG_8571",
+      "bucket": "Selected"
+    },
+    "d56841a816b79558": {
+      "basename": "IMG_8343",
+      "bucket": "Selected"
+    },
+    "d70f18ca473c9051": {
+      "basename": "IMG_8679",
+      "bucket": "Rejected"
+    },
+    "d81238307fc68afe": {
+      "basename": "IMG_8728",
+      "bucket": "Selected"
+    },
+    "d849e30626d582a1": {
+      "basename": "IMG_8572",
+      "bucket": "Selected"
+    },
+    "da52ecba6a03edf1": {
+      "basename": "IMG_8622",
+      "bucket": "Selected"
+    },
+    "db6b891c27e3ac52": {
+      "basename": "IMG_8658",
+      "bucket": "Rejected"
+    },
+    "db9daceb430c4cf6": {
+      "basename": "IMG_8713",
+      "bucket": "Selected"
+    },
+    "dd42bce966e56032": {
+      "basename": "IMG_8363",
+      "bucket": "Rejected"
+    },
+    "de0bc97672772f34": {
+      "basename": "IMG_8711",
+      "bucket": "Rejected"
+    },
+    "df2f3a2c8819d627": {
+      "basename": "IMG_8718",
+      "bucket": "Rejected"
+    },
+    "e005f251a65f99ad": {
+      "basename": "IMG_8345",
+      "bucket": "Rejected"
+    },
+    "e0583c3d459fb7a4": {
+      "basename": "IMG_8708",
+      "bucket": "Selected"
+    },
+    "e39c6ea6bc453672": {
+      "basename": "IMG_8712",
+      "bucket": "Rejected"
+    },
+    "e404255acb8bf617": {
+      "basename": "IMG_8415",
+      "bucket": "Rejected"
+    },
+    "e4bf75cbf9ca890b": {
+      "basename": "IMG_8448",
+      "bucket": "Rejected"
+    },
+    "e5bc6996cb13e571": {
+      "basename": "IMG_8488",
+      "bucket": "Selected"
+    },
+    "e7726eea2ce4ae97": {
+      "basename": "IMG_8542",
+      "bucket": "Selected"
+    },
+    "e87a115cb42cca2f": {
+      "basename": "IMG_8455",
+      "bucket": "Rejected"
+    },
+    "ede3abf9f4d670fb": {
+      "basename": "IMG_8608",
+      "bucket": "Rejected"
+    },
+    "ee30540ec6ed0e88": {
+      "basename": "IMG_8674",
+      "bucket": "Selected"
+    },
+    "eefe58d69134b22d": {
+      "basename": "IMG_8434",
+      "bucket": "Rejected"
+    },
+    "ef678babced925f6": {
+      "basename": "IMG_8338",
+      "bucket": "Rejected"
+    },
+    "efc78e24169d1a27": {
+      "basename": "IMG_8780",
+      "bucket": "Rejected"
+    },
+    "f18303c9d33e9ed7": {
+      "basename": "IMG_8790",
+      "bucket": "Selected"
+    },
+    "f5feb36c7dc96e8a": {
+      "basename": "IMG_8381",
+      "bucket": "Selected"
+    },
+    "f758ce77830eeb28": {
+      "basename": "IMG_8667",
+      "bucket": "Selected"
+    },
+    "f8043f5991ac43b6": {
+      "basename": "IMG_8491",
+      "bucket": "Rejected"
+    },
+    "f82891809ccd9762": {
+      "basename": "IMG_8638",
+      "bucket": "Rejected"
+    },
+    "ffe0749be097041e": {
+      "basename": "IMG_8452",
+      "bucket": "Rejected"
+    }
+  },
+  "cull_counts": {
+    "Error": 0,
+    "Extra": 7,
+    "Rejected": 100,
+    "Selected": 79
+  },
+  "files_on_disk": 186,
+  "fixture": "/private/tmp/claude-501/-Volumes-Work-CULL-EDIT/0fe5b371-37df-4089-a3a4-ad042260079e/scratchpad/fixture/RISING_RUN",
+  "frame_id_algo": "sha256(realpath)[:16]",
+  "frames_ingested": 186,
+  "frames_without_path": [],
+  "job_errors": []
+}
