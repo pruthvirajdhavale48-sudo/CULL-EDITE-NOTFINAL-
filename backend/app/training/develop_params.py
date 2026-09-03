@@ -122,6 +122,38 @@ def ui_group(param: DevelopParam) -> str:
 # All UI-facing adjustment groups (order = display order).
 UI_GROUPS = ["wb", "exposure", "tone", "presence", "color", "crop"]
 
+# The sliders a photographer expects to switch on and off ONE AT A TIME. Everything in
+# `tone` used to live behind a single toggle, so "keep the AI's shadows but leave my
+# highlights alone" was not expressible — the only choice was all five or none.
+INDIVIDUAL_TOGGLES = ["temp_delta", "tint_delta", "exposure", "contrast",
+                      "highlights", "shadows", "whites", "blacks"]
+
+TOGGLE_LABELS = {
+    "wb": "White Balance", "temp_delta": "Temperature", "tint_delta": "Tint",
+    "exposure": "Exposure", "contrast": "Contrast", "highlights": "Highlights",
+    "shadows": "Shadows", "whites": "Whites", "blacks": "Blacks",
+    "tone": "Tone", "presence": "Presence", "color": "Colour", "crop": "Crop",
+}
+
+
+def slider_enabled(param, enabled) -> bool:
+    """Is this slider switched on, given the caller's toggle set?
+
+    `enabled` may name GROUPS ("tone"), individual SLIDERS ("highlights"), or a mix.
+    A slider is on when its own name is listed OR its group is listed, which makes the
+    rule monotonic — adding a name can only ever turn something on — and leaves every
+    existing group-only caller behaving exactly as before.
+
+    `enabled is None` means "apply everything", the long-standing default.
+    """
+    if enabled is None:
+        return True
+    if param.name in enabled:
+        return True
+    if param.name in ("temp_delta", "tint_delta") and "wb" in enabled:
+        return True
+    return ui_group(param) in enabled
+
 # Params written to XMP from the per-frame `develop` dict (i.e. NOT the three WB/
 # exposure values the resolver owns).
 ABSOLUTE_PARAMS = [p for p in PARAMS if p.name not in ("temp_delta", "tint_delta", "exposure")]

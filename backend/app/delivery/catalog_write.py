@@ -494,6 +494,28 @@ def develop_lua(frame: Frame, preset: Optional[dict], apply_groups,
 
     enabled = None if apply_groups is None else set(apply_groups)
 
+    # Per-photo tone corrections (auto_tone) layered onto preset.
+    # These are CONTENT-AWARE corrections (not AI style) and should always apply
+    # when a preset is selected, regardless of the AI Profile toggle.
+    if preset is not None and frame.auto_tone:
+        from ..training.develop_params import BY_NAME, slider_enabled, ui_group
+        for p_name, correction in frame.auto_tone.items():
+            p = BY_NAME.get(p_name)
+            if not p or p.group != "tone":
+                continue
+            if not slider_enabled(p, enabled):
+                continue
+            # For highlights, shadows, whites, blacks: use the per-image analysis
+            # from frame.develop (which already has auto_tone baked in by resolver)
+            # Do NOT re-apply auto_tone corrections here - they're already baked into frame.develop
+            if p_name in ("highlights", "shadows", "whites", "blacks"):
+                # Use the per-image analysis value already baked into frame.develop
+                val = float(frame.develop.get(p_name, 0.0))
+            else:
+                # Layer the per-photo correction onto the preset's value
+                val = _layer_tone(float(s.get(p.crs) or 0.0), float(correction))
+            s[p.crs] = int(round(val)) if p.fmt == "int_signed" else round(val, 2)
+
     # AI-learned look (contrast, highlights, shadows, whites, blacks, parametric
     # tone curve, presence, calibration/HSL). Applied when the AI Profile toggle is
     # on. Runs AFTER the preset block, so with a preset selected the AI adjustments
@@ -501,14 +523,14 @@ def develop_lua(frame: Frame, preset: Optional[dict], apply_groups,
     # Default (ai_profile None): on only when there's no preset, matching old behavior.
     ai_on = ai_profile if ai_profile is not None else (preset is None)
     if ai_on and frame.develop:
-        from ..training.develop_params import BY_NAME, ui_group
+        from ..training.develop_params import BY_NAME, slider_enabled, ui_group
         for _name, _v in frame.develop.items():
             p = BY_NAME.get(_name)
             if not p or _v is None:
                 continue
             if p.name in ("temp_delta", "tint_delta", "exposure"):
                 continue  # handled by the WB / Exposure toggles below
-            if enabled is not None and ui_group(p) not in enabled:
+            if not slider_enabled(p, enabled):
                 continue
             # When a PRESET is chosen it owns the entire creative LOOK — its profile,
             # HSL, camera calibration, saturation/vibrance and tone curve define the
@@ -521,23 +543,9 @@ def develop_lua(frame: Frame, preset: Optional[dict], apply_groups,
                 continue
 
             val = float(_v)
+            # Tone sliders already have auto_tone layered above; don't double-apply
             if preset is not None and p.group == "tone":
-                # LAYER this photo's tone correction onto the preset, rather than
-                # replacing the preset's value with the model's.
-                #
-                # The preset's tone IS the look — "highlights -66" is a deliberate
-                # choice the photographer made, identical on every photo. Overwriting it
-                # with the model's number threw that choice away; and since the shipped
-                # model never learned highlights/shadows/whites, the number it overwrote
-                # it WITH was a flat 0.0. The preset's Tone panel was being erased.
-                #
-                # What the photo gets instead is the preset's style, moved by what this
-                # frame actually needs: a blown sky pushes -66 further, a frame with
-                # nothing to recover eases it back. Note this uses the CORRECTION, not
-                # `frame.develop` — that also carries the model's learned style, which is
-                # a competing look and has no business layering onto a chosen preset.
-                correction = float((frame.auto_tone or {}).get(p.name, 0.0))
-                val = _layer_tone(float(s.get(p.crs) or 0.0), correction)
+                continue
 
             s[p.crs] = int(round(val)) if p.fmt == "int_signed" else round(val, 2)
 
@@ -556,8 +564,11 @@ def develop_lua(frame: Frame, preset: Optional[dict], apply_groups,
                          if frame.resolved_tint is not None else 0)
 
     # Exposure (AI Exposure) — only when the "exposure" group is enabled.
+    # When disabled, don't write Exposure2012 at all (preserve existing catalog value).
     if enabled is None or "exposure" in enabled:
-        s["Exposure2012"] = round(frame.resolved_exposure, 2) if frame.resolved_exposure is not None else 0.0
+        if frame.resolved_exposure is not None:
+            s["Exposure2012"] = round(frame.resolved_exposure, 2)
+        # else: don't write Exposure2012 key — leave existing value untouched
 
     # Crop / straighten (AI Cropping + AI Straightening). frame.layer3["crop"] is a
     # normalized rect + angle; orient it into Lightroom's display space via EXIF.

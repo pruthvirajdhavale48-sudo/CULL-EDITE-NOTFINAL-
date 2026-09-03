@@ -20,7 +20,8 @@ from typing import Optional, Dict
 
 from ..config import SETTINGS
 from ..ingest.job_model import Frame
-from ..training.develop_params import BY_CRS, BY_NAME, UI_GROUPS, format_param, ui_group
+from ..training.develop_params import (BY_CRS, BY_NAME, PARAMS, UI_GROUPS,
+                                       format_param, slider_enabled, ui_group)
 from editor.features.preset_vector import apply_preset_to_deltas
 
 XMP_TEMPLATE = """<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>
@@ -203,11 +204,15 @@ def build_xmp(frame: Frame, apply_groups=None, preset: Optional[dict] = None,
         if "tone" in enabled: ai_groups.add("tone")
         if "presence" in enabled: ai_groups.add("presence")
         if "color" in enabled: ai_groups.add("color")
+        # A slider switched on INDIVIDUALLY must also be withheld from the preset
+        # passthrough, or the preset's value and the AI's would both be written and
+        # Lightroom would see a duplicate crs: attribute.
+        ai_names = {p.crs for p in PARAMS if slider_enabled(p, enabled)}
         for key, val in (preset.get("attrs") or {}).items():
             if key in _CONTROLLED or key in _PRESET_META:
                 continue
             param = BY_CRS.get(key)
-            if param and param.group in ai_groups:
+            if param and (param.group in ai_groups or key in ai_names):
                 continue  # AI will write the corrected value
             lines.append(f'    crs:{key}="{_esc(val)}"')
         for el in (preset.get("elements") or []):
@@ -216,7 +221,7 @@ def build_xmp(frame: Frame, apply_groups=None, preset: Optional[dict] = None,
             if name in _CONTROLLED or name in _PRESET_META:
                 continue
             param = BY_CRS.get(name)
-            if param and param.group in ai_groups:
+            if param and (param.group in ai_groups or name in ai_names):
                 continue  # AI will write the corrected value
             element_lines.append("   " + el)
         if not color_profile:
@@ -227,25 +232,32 @@ def build_xmp(frame: Frame, apply_groups=None, preset: Optional[dict] = None,
         has_look = False
 
     # --- White balance (AI residual, on top of preset). INVARIANT: Custom when we write temp/tint ---
-    if "wb" in enabled:
-        temperature = int(round(final_develop.get("Temperature", 5500)))
-        tint = int(round(final_develop.get("Tint", 0)))
-        lines.append('    crs:WhiteBalance="Custom"')
-        lines.append(f'    crs:Temperature="{temperature}"')
-        lines.append(f'    crs:Tint="{tint:+d}"')
+    # Temperature and Tint can be toggled together ("wb") or one at a time. The
+    # WhiteBalance="Custom" invariant applies as soon as EITHER is written — "As Shot"
+    # would make Lightroom discard whichever one we did write.
+    want_temp = slider_enabled(BY_NAME["temp_delta"], enabled)
+    want_tint = slider_enabled(BY_NAME["tint_delta"], enabled)
+    if want_temp or want_tint:
+        lines.append('    crs:WhiteBalance="Custom"')          # INVARIANT 1
+        if want_temp:
+            lines.append(f'    crs:Temperature="{int(round(final_develop.get("Temperature", 5500)))}"')
+        if want_tint:
+            lines.append(f'    crs:Tint="{int(round(final_develop.get("Tint", 0))):+d}"')
 
     # --- Exposure (AI residual, on top) ---
-    if "exposure" in enabled:
+    if slider_enabled(BY_NAME["exposure"], enabled):
         ev = final_develop.get("Exposure2012", 0.0)
         lines.append(f'    crs:Exposure2012="{format_exposure(ev)}"')  # INVARIANT 2
 
-    # --- Tone (AI residual) ---
-    if "tone" in enabled:
-        for name in ["Contrast2012", "Highlights2012", "Shadows2012", "Whites2012", "Blacks2012"]:
-            if name in final_develop:
-                param = BY_CRS.get(name)
-                if param:
-                    lines.append(f'    crs:{name}="{format_param(param, final_develop[name])}"')
+    # --- Tone (AI residual) --- each slider gated on its own, so "keep the AI's
+    # shadows but leave my highlights alone" is expressible. A bare "tone" in `enabled`
+    # still turns on all five, so existing callers are unchanged.
+    for name in ["Contrast2012", "Highlights2012", "Shadows2012", "Whites2012", "Blacks2012"]:
+        if name not in final_develop:
+            continue
+        param = BY_CRS.get(name)
+        if param and slider_enabled(param, enabled):
+            lines.append(f'    crs:{name}="{format_param(param, final_develop[name])}"')
 
     # --- Presence (AI residual) ---
     if "presence" in enabled:
