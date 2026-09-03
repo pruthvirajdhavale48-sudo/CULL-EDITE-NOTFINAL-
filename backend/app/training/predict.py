@@ -12,6 +12,7 @@ to the camera's as-shot temp/tint.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 from dataclasses import dataclass
@@ -137,8 +138,73 @@ class StylePredictor:
             self._ridge = HeteroscedasticRidge.load(Path(NUMPY_MODEL))
             self.schema = self._schema_for(self._ridge)
         self._learned: Optional[set] = None
+        self._routes = self._load_routes()
         self._v4 = _load_v4()          # None unless CULLEDIT_WB_V4 is on and a checkpoint exists
         self._wb_x10 = _load_wb_x10()  # None unless CULLEDIT_WB_X10 is on and a checkpoint exists
+
+    def _load_routes(self) -> dict:
+        """Per-slider routing: {slider: (ridge, schema)} from a sibling manifest.
+
+        WHY THIS IS NOT A WEIGHT MERGE. Two models fitted on different catalogs have
+        different camera registries and therefore different feature spaces — measured
+        here, 56 features against 86. Row i of one model's W is a different feature from
+        row i of the other's, the standardisation vectors differ, and the shapes do not
+        align. Copying a column across would map one model's camera weights onto
+        another's slots and silently produce a third, never-evaluated function.
+
+        So a slider is served by whichever model actually won it, evaluated through THAT
+        model's own schema. Every weight is used in the space it was fitted in, and the
+        measured per-slider numbers carry over exactly.
+
+        Absent manifest => empty dict => the single-model path, byte-identical to before.
+        """
+        routes: dict = {}
+        try:
+            manifest = Path(NUMPY_MODEL).with_name("slider_routing.json")
+            if not manifest.exists():
+                return routes
+            doc = json.loads(manifest.read_text())
+            sources = {}
+            for key, spec in (doc.get("sources") or {}).items():
+                p = manifest.with_name(spec["file"])
+                if p.exists():
+                    r = HeteroscedasticRidge.load(p)
+                    sources[key] = (r, self._schema_for(r))
+            for slider, key in (doc.get("routing") or {}).items():
+                if key in sources:
+                    routes[slider] = sources[key]
+            if routes:
+                log.info("style model: per-slider routing active for %s",
+                         ", ".join(f"{s}<-{k}" for s, k in (doc.get("routing") or {}).items()))
+        except Exception as e:                                  # noqa: BLE001
+            log.warning("slider routing manifest unusable (%s) — using the single model", e)
+            return {}
+        return routes
+
+    def _apply_routes(self, base: "StylePrediction", preview_path: str,
+                      meta) -> "StylePrediction":
+        """Overwrite the routed sliders with their own model's prediction."""
+        if not self._routes or not preview_path:
+            return base
+        develop = dict(base.develop or {})
+        by_model: dict = {}
+        for slider, (ridge, schema) in self._routes.items():
+            k = id(ridge)
+            if k not in by_model:
+                feats = schema.extract(preview_path, meta)
+                if feats is None or feats.shape[-1] != ridge.n_features:
+                    by_model[k] = None
+                else:
+                    mean, _ = ridge.predict(feats[None, :])
+                    by_model[k] = {n: float(mean[0][i])
+                                   for i, n in enumerate(TARGET_NAMES) if i < len(mean[0])}
+            got = by_model[k]
+            if got and slider in got:
+                develop[slider] = got[slider]
+        return StylePrediction(
+            base.temp_delta, base.tint_delta,
+            develop.get("exposure", base.exposure), base.confidence,
+            base.source, develop)
 
     @staticmethod
     def _schema_for(ridge) -> FeatureSchema:
@@ -192,7 +258,22 @@ class StylePredictor:
                     if float(np.abs(W[:, i]).sum()) > 1e-9:
                         learned.add(name)
         elif self._onnx is not None:
-            learned = set(TARGET_NAMES)     # a trained network has an opinion on all
+            # ONNX: we cannot inspect weights directly. Be conservative — only trust
+            # the targets we KNOW the model was trained to predict (WB + exposure).
+            # Highlights/shadows/whites/blacks/contrast/etc. fall back to auto_tone
+            # unless a future model proves it actually learned them.
+            learned = {"temp_delta", "tint_delta", "exposure"}
+        # A routed slider is learned when the model SERVING it learned it — asking the
+        # primary would report "not learned" for a slider the primary never owns, and
+        # the resolver would fall back to auto-tone over a perfectly good prediction.
+        for slider, (ridge, _schema) in (self._routes or {}).items():
+            j = TARGET_NAMES.index(slider) if slider in TARGET_NAMES else -1
+            if j >= 0 and j < ridge.W.shape[1]:
+                col = ridge.W[:, j]
+                if float(np.abs(col).sum()) > 1e-9:      # weights OR a non-zero bias
+                    learned.add(slider)
+                else:
+                    learned.discard(slider)
         self._learned = learned
         return learned
 
@@ -217,6 +298,26 @@ class StylePredictor:
         # ONNX path requires the raw image; predict_from_preview handles that.
         return StylePrediction(0.0, 0.0, 0.0, 0.0, "none", {})
 
+    def predict_batch_from_features(self, feats: np.ndarray) -> list[StylePrediction]:
+        """Batch prediction from feature array (n_samples, n_features)."""
+        if self._ridge is None:
+            return [StylePrediction(0.0, 0.0, 0.0, 0.0, "none", {}) for _ in range(len(feats))]
+        if feats.shape[-1] != self._ridge.n_features:
+            log.error("feature/model mismatch: got %d, model wants %d (schema v%d) — "
+                      "refusing to predict", feats.shape[-1], self._ridge.n_features,
+                      self.schema.version)
+            return [StylePrediction(0.0, 0.0, 0.0, 0.0, "none", {}) for _ in range(len(feats))]
+        mean, var = self._ridge.predict(feats)
+        results = []
+        for i in range(len(feats)):
+            m = mean[i]; v = var[i]
+            conf = float(np.clip(1.0 / (1.0 + np.mean(v)), 0.0, 1.0))
+            develop = {name: float(m[j]) for j, name in enumerate(TARGET_NAMES) if j < len(m)}
+            results.append(StylePrediction(
+                develop.get("temp_delta", 0.0), develop.get("tint_delta", 0.0),
+                develop.get("exposure", 0.0), conf, "ridge", develop))
+        return results
+
     def predict_from_preview(self, preview_path: str,
                              as_shot_temp: float, as_shot_tint: float,
                              meta=None) -> StylePrediction:
@@ -232,6 +333,7 @@ class StylePredictor:
             feats = self.schema.extract(preview_path, meta)
             base = (self.predict_from_features(feats) if feats is not None
                     else StylePrediction(0.0, 0.0, 0.0, 0.0, "none"))
+        base = self._apply_routes(base, preview_path, meta)
         base = self._maybe_v4(base, preview_path, meta)
         return self._maybe_wb_x10(base, preview_path, as_shot_temp, as_shot_tint, meta)
 
