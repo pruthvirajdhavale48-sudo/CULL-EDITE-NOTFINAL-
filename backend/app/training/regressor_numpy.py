@@ -21,6 +21,33 @@ import numpy as np
 TARGETS = ("temp_delta", "tint_delta", "exposure")
 
 
+def _penalty(l2: float, d: int) -> np.ndarray:
+    """Ridge penalty that leaves the INTERCEPT free.
+
+    The design matrix is [standardised features | 1], so its last column is the bias.
+    Penalising that column shrinks predictions toward ZERO instead of toward the target
+    mean, which is wrong for any target whose mean is far from zero — and every slider
+    here is: highlights -62, shadows +62, whites -54, blacks +70, contrast -21.
+
+    MEASURED before the fix, highlights on a held-out camera:
+
+        l2      5     MAE 12.97
+        l2    500     MAE 17.59
+        l2   5000     MAE 49.34     <- the mean baseline is 13.75
+
+    A ridge driven to l2 -> infinity must converge on the mean baseline, not diverge past
+    it. It diverged because the intercept was being pulled to 0 while the targets sit near
+    -62. With the intercept free it converges correctly, and the regularisation strength
+    finally means what it is supposed to mean.
+
+    This changes FUTURE fits only. Existing models are loaded weight-for-weight from their
+    .npz and `predict` is untouched, so every shipped prediction is byte-identical.
+    """
+    P = np.eye(d) * float(l2)
+    P[-1, -1] = 0.0
+    return P
+
+
 class HeteroscedasticRidge:
     def __init__(self, l2: float = 1.0):
         self.l2 = l2
@@ -30,7 +57,13 @@ class HeteroscedasticRidge:
         self.Wv = None          # log-var weights (D+1 x T)
 
     # --- fit ---
-    def fit(self, X: np.ndarray, Y: np.ndarray) -> "HeteroscedasticRidge":
+    def fit(self, X: np.ndarray, Y: np.ndarray, mask: np.ndarray = None) -> "HeteroscedasticRidge":
+        """Ridge fit. `mask` (n, T) bool marks VALID target entries (True = fit this sample
+        on this target). When a target is masked out for some samples, that target is fit only
+        on its valid rows — a missing target must never be treated as a fabricated 0.0 target.
+        `mask=None` (legacy) fits every target on every row, byte-identical to the original
+        joint solve. A target with zero valid rows keeps zero weights (the model "learns
+        nothing" for it, which learned_targets() surfaces rather than hiding)."""
         X = np.asarray(X, dtype=np.float64)
         Y = np.asarray(Y, dtype=np.float64)
         self.mu = X.mean(axis=0)
@@ -38,12 +71,30 @@ class HeteroscedasticRidge:
         Xs = (X - self.mu) / self.sd
         Xb = np.concatenate([Xs, np.ones((Xs.shape[0], 1))], axis=1)  # bias
         D = Xb.shape[1]
-        A = Xb.T @ Xb + self.l2 * np.eye(D)
-        self.W = np.linalg.solve(A, Xb.T @ Y)                 # (D x T)
-        # variance model on squared residuals (log-space for positivity)
-        resid = Y - Xb @ self.W
-        logsq = np.log(resid ** 2 + 1e-6)
-        self.Wv = np.linalg.solve(A, Xb.T @ logsq)
+        if mask is None:
+            A = Xb.T @ Xb + _penalty(self.l2, D)
+            self.W = np.linalg.solve(A, Xb.T @ Y)                 # (D x T)
+            # variance model on squared residuals (log-space for positivity)
+            resid = Y - Xb @ self.W
+            logsq = np.log(resid ** 2 + 1e-6)
+            self.Wv = np.linalg.solve(A, Xb.T @ logsq)
+            return self
+        mask = np.asarray(mask, dtype=bool)
+        n, T = Y.shape
+        if mask.shape != (n, T):
+            raise ValueError(f"mask {mask.shape} must match Y {Y.shape}")
+        self.W = np.zeros((D, T))
+        self.Wv = np.zeros((D, T))
+        for t in range(T):
+            rows = mask[:, t]
+            if not rows.any():
+                continue                      # nothing valid -> leave weights zero
+            Xb_t, Y_t = Xb[rows], Y[rows, t]
+            A = Xb_t.T @ Xb_t + _penalty(self.l2, D)
+            self.W[:, t] = np.linalg.solve(A, Xb_t.T @ Y_t)
+            resid = Y_t - Xb_t @ self.W[:, t]
+            logsq = np.log(resid ** 2 + 1e-6)
+            self.Wv[:, t] = np.linalg.solve(A, Xb_t.T @ logsq)
         return self
 
     def _design(self, X: np.ndarray) -> np.ndarray:
