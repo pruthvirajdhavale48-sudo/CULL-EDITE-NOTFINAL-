@@ -15,10 +15,29 @@ from .job_model import Job, JobState
 
 log = logging.getLogger("cullandedit.ingest")
 
-CHUNK = 40  # files per exiftool call
-# exiftool is single-threaded per process, so we run several in parallel across
-# cores. Tunable via env for slower disks.
-WORKERS = int(os.environ.get("CULLEDIT_INGEST_WORKERS", min(8, max(2, (os.cpu_count() or 4)))))
+# MEASURED against a real 6,640-file shoot on a slow external drive (cold cache,
+# no OS page-cache help — the case that actually matters, since ingest never re-reads
+# a file). Each exiftool call spends almost all of its wall time WAITING on I/O, not
+# on CPU (a single-file cold call: 1.77s wall / 0.12s CPU), so this is I/O-bound work
+# and benefits from more concurrent threads than there are cores — a warm re-read of
+# the same file drops to 0.13s, confirming it really is disk latency, not exiftool
+# being slow. Four configs, three separate cold 160-file samples:
+#
+#     workers=8  chunk=40 (the old default)   189 ms/file  -> ~21 min / 6,640 files
+#     workers=16 chunk=10                     118 ms/file  -> ~13 min
+#     workers=20 chunk=8                      110-115 ms/file -> ~12.6 min   <- plateau
+#     workers=32 chunk=5                      113 ms/file  -> no further gain
+#
+# ~40% faster in real minutes, from concurrency/chunk-size alone — no algorithm change.
+# Smaller chunks have a second, independent benefit: progress only reports once a whole
+# chunk finishes, so chunk=40 could show 0/6640 for a long stretch on cold, variable
+# per-file I/O even while real work was happening. chunk=8 reports roughly 5x more often.
+CHUNK = int(os.environ.get("CULLEDIT_INGEST_CHUNK", "8"))    # files per exiftool call
+# exiftool is single-threaded per process, so we run several in parallel. I/O-bound, so
+# the cap intentionally exceeds core count; scales a little with cores for machines with
+# more to spare, capped at the measured plateau. Tunable via env for slower disks.
+WORKERS = int(os.environ.get("CULLEDIT_INGEST_WORKERS",
+                             min(20, max(4, (os.cpu_count() or 4) * 3))))
 
 
 def _process_chunk(chunk: List[Path], cache_dir: Path, extract_previews: bool):
