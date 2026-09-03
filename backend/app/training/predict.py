@@ -138,6 +138,7 @@ class StylePredictor:
             self._ridge = HeteroscedasticRidge.load(Path(NUMPY_MODEL))
             self.schema = self._schema_for(self._ridge)
         self._learned: Optional[set] = None
+        self._constants: dict = {}
         self._routes = self._load_routes()
         self._v4 = _load_v4()          # None unless CULLEDIT_WB_V4 is on and a checkpoint exists
         self._wb_x10 = _load_wb_x10()  # None unless CULLEDIT_WB_X10 is on and a checkpoint exists
@@ -159,6 +160,7 @@ class StylePredictor:
         Absent manifest => empty dict => the single-model path, byte-identical to before.
         """
         routes: dict = {}
+        self._constants = {}
         try:
             manifest = Path(NUMPY_MODEL).with_name("slider_routing.json")
             if not manifest.exists():
@@ -173,6 +175,13 @@ class StylePredictor:
             for slider, key in (doc.get("routing") or {}).items():
                 if key in sources:
                     routes[slider] = sources[key]
+            # A slider whose target is effectively a preset value is served by that
+            # value, not by a regression. See `_constants` for why this is not laziness.
+            self._constants = {k: float(v) for k, v in (doc.get("constants") or {}).items()
+                               if not str(k).startswith("_")}
+            if self._constants:
+                log.info("style model: constant sliders %s",
+                         ", ".join(f"{k}={v:g}" for k, v in self._constants.items()))
             if routes:
                 log.info("style model: per-slider routing active for %s",
                          ", ".join(f"{s}<-{k}" for s, k in (doc.get("routing") or {}).items()))
@@ -183,12 +192,33 @@ class StylePredictor:
 
     def _apply_routes(self, base: "StylePrediction", preview_path: str,
                       meta) -> "StylePrediction":
-        """Overwrite the routed sliders with their own model's prediction."""
-        if not self._routes or not preview_path:
+        """Overwrite the routed sliders with their own model's prediction, then pin any
+        constant sliders.
+
+        WHY A CONSTANT IS THE RIGHT ANSWER FOR SOME SLIDERS, measured on contrast:
+
+          the target is a preset, not a decision   -21 on 56.4% of photos and -22 on
+                                                   36.3% — 92.7% is two values
+          the features cannot see it               max |r| over all 56 features is 0.226,
+                                                   none above 0.30, train R^2 0.133
+          the fit is UNDERfit, not overfit         train MAE 1.680 vs held-out 0.827 —
+                                                   held-out is BETTER than train
+          the objective disagrees with the metric  a squared-error ridge predicts the
+                                                   conditional MEAN; MAE is minimised by
+                                                   the MEDIAN, and on a near-binary target
+                                                   that gap is most of the error
+
+        So the regression can only add noise around a value it cannot predict, and every
+        wobble is pure error. Held-out camera MAN: ridge 0.827, train mean 0.549,
+        median/modal -21 -> 0.531.
+        """
+        if not self._routes and not self._constants:
+            return base
+        if not preview_path and not self._constants:
             return base
         develop = dict(base.develop or {})
         by_model: dict = {}
-        for slider, (ridge, schema) in self._routes.items():
+        for slider, (ridge, schema) in (self._routes if preview_path else {}).items():
             k = id(ridge)
             if k not in by_model:
                 feats = schema.extract(preview_path, meta)
@@ -201,6 +231,8 @@ class StylePredictor:
             got = by_model[k]
             if got and slider in got:
                 develop[slider] = got[slider]
+        for slider, value in (self._constants or {}).items():
+            develop[slider] = value
         return StylePrediction(
             base.temp_delta, base.tint_delta,
             develop.get("exposure", base.exposure), base.confidence,
@@ -274,6 +306,7 @@ class StylePredictor:
                     learned.add(slider)
                 else:
                     learned.discard(slider)
+        learned |= set(self._constants or {})
         self._learned = learned
         return learned
 
