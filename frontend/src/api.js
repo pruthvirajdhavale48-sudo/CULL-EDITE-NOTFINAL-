@@ -32,6 +32,13 @@ export const api = {
   resetProjectClassificationSettings: (id) =>
     req(`/jobs/${id}/classification-settings`, { method: "DELETE" }),
 
+  // --- style-training data quality ------------------------------------------
+  // What a catalog can actually TEACH, per slider, BEFORE an hour of decoding.
+  inspectCatalogs: (catalogs, targets = null) =>
+    req("/style/inspect-catalogs",
+        { method: "POST", body: JSON.stringify({ catalogs, targets }) }),
+  trainTargets: () => req("/style/train-targets"),
+
   listJobs: () => req("/jobs"),
   // History shows RUNS, not jobs: one click of Edit/Cull fans out into a job per folder.
   listRuns: () => req("/jobs/runs"),
