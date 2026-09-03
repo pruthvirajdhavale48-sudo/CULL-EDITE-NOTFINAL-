@@ -275,7 +275,16 @@ def deliver_job(job: Job, out_dir: Optional[str] = None, options: Optional[dict]
             catalog_path, job.frames, apply_groups=apply_groups,
             preset=preset, color_profile=color_profile,
             make_backup=bool(options.get("catalog_backup", True)),
-            progress_cb=lambda n, total, msg: log.debug(f"Catalog write: {msg}"),
+            # Forward the REAL callback. This used to be
+            #     lambda n, total, msg: log.debug(...)
+            # — three parameters, while write_to_catalog calls it with four
+            # ("deliver", seen, total, message), the signature every other progress
+            # callback in the app uses. So the very first progress tick raised
+            # TypeError, the whole delivery aborted, and the job ended in `error`
+            # having written nothing: "edits are not showing after opening catalog".
+            # Forwarding also means the catalog write finally reports progress to the
+            # UI instead of vanishing into a debug log.
+            progress_cb=progress_cb,
             step_name=step_name, clear_history=hide_history,
             mask_intent=mask_intent, mask_intensity=mask_intensity, mask_type=mask_type,
             ai_profile=ai_on)
