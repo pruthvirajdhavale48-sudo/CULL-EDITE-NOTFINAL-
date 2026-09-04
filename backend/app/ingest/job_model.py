@@ -30,6 +30,38 @@ _LIST_SUMMARY_CACHE: Dict[str, tuple] = {}
 # negligible; the point is that the expensive first scan happens exactly once.
 _LIST_LOCK = threading.Lock()
 
+# PERSISTED across restarts. The in-memory cache above solved repeated polls WITHIN one
+# process, but every backend restart started it empty again — measured on this machine at
+# 972 accumulated job files: 25s of blocking disk I/O on the very first /jobs call after
+# every restart, during which (per the comment above) the dock's repeated polls piled up
+# and froze the whole UI. A restart is not rare here (a code fix routinely needs one), so
+# "cold once per process" was in practice "cold every few minutes". This sidecar makes a
+# restart warm-start from what was already known, and only the jobs that actually changed
+# (or are new) since the last save get re-parsed.
+_LIST_CACHE_FILE = JOBS_DIR / "_list_cache.json"
+_list_cache_loaded_from_disk = False
+
+
+def _load_list_cache_from_disk() -> None:
+    global _list_cache_loaded_from_disk
+    if _list_cache_loaded_from_disk:
+        return
+    _list_cache_loaded_from_disk = True
+    try:
+        raw = json.loads(_LIST_CACHE_FILE.read_text())
+        for name, (key, summary) in raw.items():
+            _LIST_SUMMARY_CACHE[name] = (tuple(key), summary)   # JSON has no tuples
+    except Exception:
+        pass    # missing/corrupt cache file -> the normal cold-scan path handles it
+
+
+def _save_list_cache_to_disk() -> None:
+    try:
+        raw = {name: (list(key), summary) for name, (key, summary) in _LIST_SUMMARY_CACHE.items()}
+        _LIST_CACHE_FILE.write_text(json.dumps(raw))
+    except Exception:
+        pass    # best-effort — a failed save just means the next restart is cold again
+
 # One lock per job id, so concurrent save() calls for the SAME job can't interleave.
 _SAVE_LOCK_MAP: Dict[str, threading.Lock] = {}
 _LOCKS_GUARD = threading.Lock()
@@ -397,9 +429,13 @@ class Job:
         served from cache. First call after a restart is still a full scan; every call after
         is near-instant.
         """
+        _load_list_cache_from_disk()
         out = []
+        misses = 0
         with _LIST_LOCK:
           for p in sorted(JOBS_DIR.glob("*.json")):
+            if p.name == _LIST_CACHE_FILE.name:
+                continue
             try:
                 st = p.stat()
                 key = (st.st_mtime_ns, st.st_size)
@@ -407,6 +443,7 @@ class Job:
                 if cached is not None and cached[0] == key:
                     out.append(cached[1])
                     continue
+                misses += 1
                 d = json.loads(p.read_text())
                 clusters = d.get("clusters") or {}
                 summary = {
@@ -430,6 +467,15 @@ class Job:
                 out.append(summary)
             except Exception:
                 continue
+          if misses:
+              # Drop entries for job files that no longer exist (cleared History, etc.) so
+              # the disk cache doesn't grow forever, then persist — but only when this scan
+              # actually did real work; a fully-warm scan has nothing new worth writing.
+              live_names = {p.name for p in JOBS_DIR.glob("*.json") if p.name != _LIST_CACHE_FILE.name}
+              for stale in list(_LIST_SUMMARY_CACHE):
+                  if stale not in live_names:
+                      _LIST_SUMMARY_CACHE.pop(stale, None)
+              _save_list_cache_to_disk()
         out.sort(key=lambda j: j.get("updated_at") or "", reverse=True)
         return out
 
