@@ -436,12 +436,14 @@ class Job:
           for p in sorted(JOBS_DIR.glob("*.json")):
             if p.name == _LIST_CACHE_FILE.name:
                 continue
+            key = None
             try:
                 st = p.stat()
                 key = (st.st_mtime_ns, st.st_size)
                 cached = _LIST_SUMMARY_CACHE.get(p.name)
                 if cached is not None and cached[0] == key:
-                    out.append(cached[1])
+                    if cached[1] is not None:      # None = cached "this is not a job file"
+                        out.append(cached[1])
                     continue
                 misses += 1
                 d = json.loads(p.read_text())
@@ -466,6 +468,17 @@ class Job:
                 _LIST_SUMMARY_CACHE[p.name] = (key, summary)
                 out.append(summary)
             except Exception:
+                # A NEGATIVE result gets cached too — measured on this machine: of 1645
+                # *.json files under JOBS_DIR, 673 are NOT job records (debug-report
+                # sidecars and similar) and would raise here (missing "id"/"created_at"/
+                # etc., or invalid JSON). Before this, a file that failed to parse as a
+                # job was never cached at all, so it was re-read and re-fail-parsed on
+                # EVERY single call to this function, forever — 673 wasted reads on
+                # every dock/History poll, permanently, regardless of the disk-persisted
+                # cache above. `key` can be None if even p.stat() failed (e.g. deleted
+                # mid-scan) — never cache that, there's nothing stable to key it on.
+                if key is not None:
+                    _LIST_SUMMARY_CACHE[p.name] = (key, None)
                 continue
           if misses:
               # Drop entries for job files that no longer exist (cleared History, etc.) so

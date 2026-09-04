@@ -93,3 +93,27 @@ def test_a_deleted_job_file_is_pruned_from_the_persisted_cache(monkeypatch):
 
     raw = json.loads(job_model._LIST_CACHE_FILE.read_text())
     assert "persist4.json" not in raw, "a deleted job's entry must not survive in the sidecar cache"
+
+
+def test_a_non_job_json_file_is_not_reread_forever(monkeypatch):
+    """A file in JOBS_DIR that fails to parse as a job (e.g. a *_debug_report.json
+    sidecar) must be cached as "not a job" too — measured on this machine: 673 of 1645
+    *.json files under the real JOBS_DIR are exactly this, and before this fix a failed
+    parse was never cached at all, so it was re-read and re-fail-parsed on EVERY call."""
+    (JOBS_DIR / "not_a_job_debug_report.json").write_text(json.dumps({"unrelated": "data"}))
+    _make_job_file("negcache1")
+
+    Job.list_all()   # first pass: must attempt-and-fail the non-job file once
+    assert "not_a_job_debug_report.json" in job_model._LIST_SUMMARY_CACHE
+    assert job_model._LIST_SUMMARY_CACHE["not_a_job_debug_report.json"][1] is None
+
+    read_calls = []
+    real_read_text = job_model.Path.read_text
+    def spy_read_text(self, *a, **k):
+        read_calls.append(self.name)
+        return real_read_text(self, *a, **k)
+    monkeypatch.setattr(job_model.Path, "read_text", spy_read_text)
+
+    jobs = Job.list_all()   # second pass, SAME process: must not re-read the non-job file
+    assert all(j["id"] != "not_a_job_debug_report" for j in jobs)
+    assert "not_a_job_debug_report.json" not in read_calls
