@@ -242,6 +242,33 @@
 .inspCullLabel { font-size: 12px; font-weight: 600; color: var(--text-muted); }
 .inspReason { font-size: 11.5px; color: var(--text-faint); margin-top: 4px; }
 
+/* Large Cull Status controls — KEEP / EXTRA / REJECT as full-width labeled buttons,
+   each tinted toward its own verdict colour even when off so the choice is legible at
+   a glance, filled solid only for the active one. */
+.cullStatusRow { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.cullStatusBtn {
+  --tone: var(--text-faint);
+  display: flex; align-items: center; justify-content: center; gap: 5px;
+  padding: 10px 6px; border-radius: 10px; cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--tone) 35%, var(--border));
+  background: color-mix(in srgb, var(--tone) 8%, var(--bg));
+  color: var(--text-muted); font-size: 12px; font-weight: 700;
+  transition: background 0.14s var(--ease), border-color 0.14s var(--ease),
+    color 0.14s var(--ease), transform 0.1s var(--ease);
+}
+.cullStatusBtn:hover { transform: translateY(-1px); color: var(--text); }
+.csSel { --tone: var(--selected); }
+.csExt { --tone: var(--extra); }
+.csRej { --tone: var(--rejected); }
+.cullStatusBtn.csOn {
+  background: var(--tone); border-color: var(--tone); color: #08110c;
+  box-shadow: 0 4px 14px -4px var(--tone);
+}
+.cullStatusUnreviewed {
+  margin-top: 8px; text-align: center; font-size: 11px; font-weight: 600;
+  letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-faint);
+}
+
 /* left panel: current folder + real directory tree + compact status, THEN the
    existing progress ring / distribution bar / error panel / keyboard hints. */
 .deck {
@@ -309,6 +336,15 @@
   flex-shrink: 0;
 }
 .dirRowOn .dirCount { color: var(--text-muted); }
+
+/* ── Modular sidebar cards — Catalog / Smart Groups / Folders each read as their own
+   rounded panel (matching Current Folder's existing treatment above) instead of three
+   plain stacked lists with no visual separation between them. */
+.statusSection, .groupSection, .dirSection {
+  padding: 12px 10px; border-radius: 12px;
+  background: color-mix(in srgb, var(--bg) 60%, var(--bg-elevated));
+  border: 1px solid var(--border);
+}
 
 /* ── CULLING STATUS — the old primary filter list, now compact and secondary ── */
 .statusSection { display: flex; flex-direction: column; }
@@ -800,31 +836,41 @@
    sheet reads at a glance; the "why" surfaces only on hover to keep it clean.  */
 .gridWrap {
   display: grid; grid-template-columns: repeat(var(--cols, 4), 1fr);
-  gap: 5px; align-content: start; width: 100%;
+  gap: 8px; align-content: start; width: 100%;
 }
 .tile {
   --verdict: transparent;
-  position: relative; aspect-ratio: 3 / 2; border-radius: 7px; overflow: hidden;
+  position: relative; aspect-ratio: 3 / 2; border-radius: 12px; overflow: hidden;
   cursor: pointer; background: #0a0a0c;
   /* Unreviewed: a plain slide-mount frame, no colour at all — "no strong indicator"
      is the point, so an unmarked photo never has to compete with a marked one. */
-  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.05);
-  transition: box-shadow 0.12s var(--ease), transform 0.1s var(--ease);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06);
+  transition: box-shadow 0.16s var(--ease), transform 0.16s var(--ease);
 }
 .tile img {
   width: 100%; height: 100%; object-fit: cover; display: block;
-  transition: opacity 0.12s var(--ease), filter 0.12s var(--ease);
+  transition: opacity 0.12s var(--ease), filter 0.12s var(--ease), transform 0.3s var(--ease);
 }
-/* the verdict bar — the contact-sheet signature */
+/* Premium hover lift — subtle, once, never on every scroll-by: a couple of px and a
+   soft shadow, not a bounce. Scale lives on the tile so the rounded corners clip it. */
+.tile:hover img { transform: scale(1.035); }
+/* the verdict bar — the contact-sheet signature, now a soft rounded cap instead of a
+   hard-edged rectangle, so it reads as part of the rounded card, not a strip glued on. */
 .tile::before {
-  content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; z-index: 4;
-  background: var(--verdict);
+  content: ""; position: absolute; left: 0; top: 10%; bottom: 10%; width: 3px;
+  border-radius: 3px; z-index: 4; background: var(--verdict);
+  opacity: 0.9; transition: opacity 0.16s var(--ease);
 }
 .tile:hover {
-  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.18), 0 6px 20px rgba(0,0,0,0.55);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.22), 0 10px 28px -6px rgba(0,0,0,0.6);
+  transform: translateY(-1px);
   z-index: 5;
 }
-.tileActive { box-shadow: inset 0 0 0 2px var(--gold), 0 6px 20px rgba(0,0,0,0.55); z-index: 6; }
+.tileActive {
+  box-shadow: inset 0 0 0 2px var(--gold), 0 0 0 5px color-mix(in srgb, var(--gold) 20%, transparent),
+    0 10px 28px -6px rgba(0,0,0,0.6);
+  z-index: 6;
+}
 /* A verdict is a subtle EDGE GLOW in its colour, on top of whatever hover/active
    already contributes — never a filled border, which would fight the photo for
    attention. `--verdict` is transparent for an unreviewed frame, so this rule
@@ -863,23 +909,49 @@
   pointer-events: none; transition: opacity 0.12s var(--ease);
 }
 .tile:hover .tileName { opacity: 0; }
-/* verdict buttons appear on hover so the grid stays clean while scanning */
+/* verdict buttons appear on hover so the grid stays clean while scanning — a floating
+   glass pill, not a bar glued to the bottom edge, so it reads as an overlay control
+   rather than part of the photo's own frame. */
 .tileBar {
-  position: absolute; left: 0; right: 0; bottom: 0; z-index: 3;
-  display: flex; justify-content: center; gap: 6px; padding: 8px 6px 22px;
-  background: linear-gradient(0deg, rgba(0,0,0,0.78), transparent);
-  opacity: 0; transition: opacity 0.14s var(--ease);
+  position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%) translateY(4px);
+  z-index: 3; display: flex; justify-content: center; gap: 4px;
+  padding: 4px; border-radius: 11px;
+  background: rgba(16,16,20,0.72); backdrop-filter: blur(14px) saturate(1.4);
+  border: 1px solid rgba(255,255,255,0.1);
+  box-shadow: 0 8px 20px -6px rgba(0,0,0,0.5);
+  opacity: 0; transition: opacity 0.16s var(--ease), transform 0.16s var(--ease);
 }
-.tile:hover .tileBar { opacity: 1; }
+.tile:hover .tileBar { opacity: 1; transform: translateX(-50%) translateY(0); }
 .tileAct {
-  width: 28px; height: 26px; border-radius: 5px; cursor: pointer;
-  border: 1px solid rgba(255,255,255,0.16); background: rgba(20,20,24,0.7);
-  backdrop-filter: blur(6px);
-  color: #fff; font-size: 12px; display: grid; place-items: center;
+  width: 27px; height: 27px; border-radius: 7px; cursor: pointer;
+  border: none; background: transparent;
+  color: rgba(255,255,255,0.85); font-size: 12px; display: grid; place-items: center;
+  transition: background 0.12s var(--ease), color 0.12s var(--ease), transform 0.1s var(--ease);
 }
+.tileAct:hover { background: rgba(255,255,255,0.12); transform: scale(1.08); }
 .tRejBtn:hover, .tRejBtn.tileOn { background: var(--rejected); color: #2a0f10; }
 .tExtBtn:hover, .tExtBtn.tileOn { background: var(--extra); color: #241f0d; }
 .tSelBtn:hover, .tSelBtn.tileOn { background: var(--selected); color: #0d2417; }
+
+/* AI classification badge — a small dot, top-left, only when Smart Groups actually
+   placed this frame in at least one category. Distinct corner and shape from the
+   verdict dot (top-right, solid colour) so "the AI has an opinion" never reads as a
+   cull decision. */
+.tileAI {
+  position: absolute; top: 7px; left: 7px; z-index: 3;
+  display: flex; align-items: center; gap: 3px; padding: 2px 6px 2px 4px;
+  border-radius: 20px; background: rgba(16,16,20,0.72); backdrop-filter: blur(8px);
+  border: 1px solid rgba(255,255,255,0.12);
+  font-size: 9px; font-weight: 700; letter-spacing: 0.2px; color: rgba(255,255,255,0.88);
+  max-width: calc(100% - 34px); overflow: hidden;
+  opacity: 0; transition: opacity 0.14s var(--ease);
+}
+.tile:hover .tileAI, .tileActive .tileAI { opacity: 1; }
+.tileAIDot {
+  width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0;
+  background: linear-gradient(135deg, var(--accent), var(--hue-home));
+}
+.tileAI span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Render more of the current view. A real count, not a "next page" fiction — the
    number is exactly what is about to be added to the DOM. */

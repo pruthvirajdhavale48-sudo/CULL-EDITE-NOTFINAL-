@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState, useCallback } from "react"
 import k from "../theme/kit.module.css";
 import s from "./CullingReview.module.css";
 import { api, dialogs } from "../api.js";
-import { IconArrowLeft, IconSliders, IconFilter, IconChevronDown, IconLayout, IconList, IconChevronRight, IconMinimize, IconClose, IconInfo, IconCheck, IconAlert, IconClock, IconSparkles, IconTimer, IconCheckCircle, IconAlertCircle, IconFolder } from "../icons.jsx";
+import { IconArrowLeft, IconSliders, IconFilter, IconChevronDown, IconLayout, IconList, IconChevronRight, IconMinimize, IconClose, IconInfo, IconCheck, IconAlert, IconClock, IconSparkles, IconTimer, IconCheckCircle, IconAlertCircle, IconFolder, IconCatalog } from "../icons.jsx";
 import CullSettings, { loadCullSettings } from "../CullSettings.jsx";
 import ClassificationSettings from "../components/ClassificationSettings.jsx";
 import { bucketVars } from "../lib/bucketColors.js";
@@ -460,6 +460,11 @@ export default function CullingReview({ jobId, jobName, onBack }) {
     else trail.push(dirTree);
     return trail;
   }, [dirTree, dirNode]);
+
+  // The root's displayed name — "Lightroom Catalog" for a catalog-sourced job, so the
+  // breadcrumb and Current Folder card agree with the Folders tree root below them,
+  // instead of showing the source three different ways on one screen.
+  const dirNodeLabel = (node, i) => (i === 0 && catalogPath ? "Lightroom Catalog" : node.name);
 
   // Folder-scoped verdict counts, for the compact CULLING STATUS list under the tree —
   // deliberately separate from job-wide `counts` above.
@@ -1053,7 +1058,7 @@ export default function CullingReview({ jobId, jobName, onBack }) {
                   onClick={() => setDirPath(i === 0 ? null : node.path)}
                   disabled={i === dirChain.length - 1}
                 >
-                  {node.name}
+                  {dirNodeLabel(node, i)}
                 </button>
               </React.Fragment>
             ))}
@@ -1179,8 +1184,8 @@ export default function CullingReview({ jobId, jobName, onBack }) {
               the grid on the right is showing right now. */}
           <div className={s.dirCurrent}>
             <div className={s.dirCurrentLabel}>Current folder</div>
-            <div className={s.dirCurrentPath} title={dirChain.map((n) => n.name).join(" / ")}>
-              {dirChain.map((n) => n.name).join(" / ")}
+            <div className={s.dirCurrentPath} title={dirChain.map(dirNodeLabel).join(" / ")}>
+              {dirChain.map(dirNodeLabel).join(" / ")}
             </div>
             <div className={s.dirCurrentCount}>{dirFrames.length.toLocaleString()} photos</div>
           </div>
@@ -1346,11 +1351,18 @@ export default function CullingReview({ jobId, jobName, onBack }) {
           {/* FOLDERS — the job's REAL folder structure, built from every frame's
               actual ingested path. No invented names, no hardcoded counts: a folder
               that holds no photos never appears, and every count is a live sum over
-              `frames`. Clicking a row scopes the grid AND the status counts above. */}
+              `frames`. Clicking a row scopes the grid AND the status counts above.
+              A catalog-sourced job is a NATIVE entry here, not a separate workflow —
+              same tree, same rows, same click-to-scope — just its root reads "Lightroom
+              Catalog" with a catalog glyph (IconCatalog, not a literal Lightroom logo)
+              instead of "All photos" with a folder glyph, so the source is obvious at a
+              glance without ever leaving this screen. */}
           <div className={s.dirSection}>
             <div className={s.dirHeader}>Folders</div>
             <div className={s.dirTree}>
-              <DirRow node={dirTree} depth={0} label="All photos"
+              <DirRow node={dirTree} depth={0}
+                label={catalogPath ? "Lightroom Catalog" : "All photos"}
+                icon={catalogPath ? <IconCatalog width={13} height={13} /> : undefined}
                 expanded={dirExpanded} onToggleExpand={toggleDirExpand}
                 selectedPath={dirPath} onSelect={(p) => setDirPath(p)} />
             </div>
@@ -1471,6 +1483,7 @@ export default function CullingReview({ jobId, jobName, onBack }) {
                   <GridTile key={fid(f)} jobId={jobId} frame={f}
                     active={fid(f) === cur}
                     pending={culling && (frameOrderIndex.get(fid(f)) ?? 0) >= (progress?.done ?? 0)}
+                    aiGroups={frameGroups.get(fid(f))}
                     onPick={() => setCur(fid(f))}
                     onView={() => setViewId(fid(f))}
                     onMark={(b) => markFrame(fid(f), b)} />
@@ -1546,15 +1559,28 @@ export default function CullingReview({ jobId, jobName, onBack }) {
 
             <div className={s.inspSection}>
               <div className={s.dirHeader}>Cull status</div>
-              <div className={s.inspCullRow}>
-                <button className={`${s.tileAct} ${s.tRejBtn} ${curFrame.bucket === "Rejected" ? s.tileOn : ""}`}
-                  onClick={() => markFrame(fid(curFrame), "Rejected")} title="Reject">✕</button>
-                <button className={`${s.tileAct} ${s.tExtBtn} ${curFrame.bucket === "Extra" ? s.tileOn : ""}`}
-                  onClick={() => markFrame(fid(curFrame), "Extra")} title="Extra">◐</button>
-                <button className={`${s.tileAct} ${s.tSelBtn} ${curFrame.bucket === "Selected" ? s.tileOn : ""}`}
-                  onClick={() => markFrame(fid(curFrame), "Selected")} title="Keep">✓</button>
-                <span className={s.inspCullLabel}>{curFrame.bucket || "Unreviewed"}</span>
+              {/* Large, unmistakable status controls — the verdict for THIS photo is the
+                  single most consequential decision on this panel, so it gets full-width
+                  labeled buttons instead of the grid tile's compact icon row. The current
+                  state is a filled pill in its own colour; the other two stay outlined. */}
+              <div className={s.cullStatusRow}>
+                <button
+                  className={`${s.cullStatusBtn} ${s.csSel} ${curFrame.bucket === "Selected" ? s.csOn : ""}`}
+                  onClick={() => markFrame(fid(curFrame), "Selected")}>
+                  <IconCheck width={14} height={14} /> Keep
+                </button>
+                <button
+                  className={`${s.cullStatusBtn} ${s.csExt} ${curFrame.bucket === "Extra" ? s.csOn : ""}`}
+                  onClick={() => markFrame(fid(curFrame), "Extra")}>
+                  ◐ Extra
+                </button>
+                <button
+                  className={`${s.cullStatusBtn} ${s.csRej} ${curFrame.bucket === "Rejected" ? s.csOn : ""}`}
+                  onClick={() => markFrame(fid(curFrame), "Rejected")}>
+                  ✕ Reject
+                </button>
               </div>
+              {!curFrame.bucket && <div className={s.cullStatusUnreviewed}>Unreviewed</div>}
               {curFrame.reason && <div className={s.inspReason}>{curFrame.reason}</div>}
             </div>
           </aside>
@@ -1651,7 +1677,7 @@ export default function CullingReview({ jobId, jobName, onBack }) {
 /** One row of the real directory tree. `label` overrides the display name for the
  * root row only (the tree's own root node is named after the job, which reads better
  * as "All photos" in the sidebar than as a folder). */
-function DirRow({ node, depth, label, expanded, onToggleExpand, selectedPath, onSelect }) {
+function DirRow({ node, depth, label, icon, expanded, onToggleExpand, selectedPath, onSelect }) {
   const kids = node.children || [];
   const isRoot = depth === 0;
   const isOpen = expanded.has(node.path);
@@ -1671,7 +1697,7 @@ function DirRow({ node, depth, label, expanded, onToggleExpand, selectedPath, on
             {isOpen ? "▾" : "▸"}
           </span>
         ) : <span className={s.dirChevSpacer} />}
-        <IconFolder width={13} height={13} />
+        {icon || <IconFolder width={13} height={13} />}
         <span className={s.dirName}>{label || node.name}</span>
         <span className={s.dirCount}>{(node.count || 0).toLocaleString()}</span>
       </button>
@@ -1743,10 +1769,11 @@ function CategoryChips({ jobId, basename, catData, setCatData, groupMeta }) {
 }
 
 /** Grid tile — scan the whole shoot at once and mark without leaving the grid. */
-function GridTile({ jobId, frame, active, pending, onPick, onView, onMark }) {
+function GridTile({ jobId, frame, active, pending, aiGroups, onPick, onView, onMark }) {
   const [err, setErr] = useState(false);
   const b = frame.bucket;
   const bcls = b === "Selected" ? s.gSel : b === "Extra" ? s.gExt : b === "Rejected" ? s.gRej : "";
+  const primaryGroup = aiGroups && aiGroups.size ? [...aiGroups][0] : null;
 
   // Extract folder name from frame path for display
   const folderName = frame.raw_path ? frame.raw_path.split('/').slice(-2, -1)[0] : '';
@@ -1764,6 +1791,15 @@ function GridTile({ jobId, frame, active, pending, onPick, onView, onMark }) {
           against this frame's position in the job's own stored order, not a guess at
           which exact photo is "currently" being read. */}
       {pending && <span className={s.tilePendingDot} title="Waiting to be analyzed" />}
+      {/* AI classification badge — real Smart Groups output, never invented; shows the
+          first (highest-confidence) group this frame actually earned. Suppressed while
+          `pending` occupies the same corner, so the two indicators never overlap. */}
+      {!pending && primaryGroup && (
+        <span className={s.tileAI} title={aiGroups.size > 1 ? [...aiGroups].join(", ") : primaryGroup}>
+          <span className={s.tileAIDot} />
+          <span>{primaryGroup}{aiGroups.size > 1 ? ` +${aiGroups.size - 1}` : ""}</span>
+        </span>
+      )}
       {/* Small circular status dot — the verdict edge glow (via --verdict on .tile)
           already carries the colour; this exists so the state reads even in a dense
           grid where the glow is only a couple of pixels wide. No letter: a colour and
