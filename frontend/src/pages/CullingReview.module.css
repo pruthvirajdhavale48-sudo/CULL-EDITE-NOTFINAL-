@@ -2,18 +2,43 @@
    Layout: slim top bar | [verdict deck | stage] | full-width filmstrip. */
 .wrap { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg); }
 
-/* ── top bar ─────────────────────────────────────────────────────────────── */
+/* ── top bar — three explicit zones: context (left) | sort (center) | actions (right) ── */
 .bar {
-  display: flex; align-items: center; gap: 14px; flex-shrink: 0;
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+  gap: 14px; flex-shrink: 0;
   padding: 10px 18px; border-bottom: 1px solid var(--border); background: var(--bg-elevated);
 }
+.barLeft { display: flex; align-items: center; gap: 12px; min-width: 0; justify-self: start; }
+.barCenter { display: flex; align-items: center; gap: 10px; justify-self: center; }
+.barRight { display: flex; align-items: center; gap: 10px; justify-self: end; }
 .back {
   display: inline-flex; align-items: center; gap: 6px; background: none; border: none;
-  color: var(--text-muted); font-size: 13px; cursor: pointer;
+  color: var(--text-muted); font-size: 13px; cursor: pointer; flex-shrink: 0;
 }
 .back:hover { color: var(--text); }
 .name { font-size: 14px; font-weight: 700; color: var(--text); }
-.count { font-size: 12.5px; color: var(--text-faint); }
+.count { font-size: 12.5px; color: var(--text-faint); flex-shrink: 0; }
+.selCount {
+  font-size: 12px; font-weight: 600; color: var(--text-muted);
+  font-variant-numeric: tabular-nums; flex-shrink: 0;
+}
+
+/* ── toolbar breadcrumb — Home ›  job  › real folder segments ───────────────
+   Every segment is a real node in the directory tree; clicking one re-scopes the
+   grid, so this replaces the old static job-name label with something functional. */
+.crumbs {
+  display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden;
+  flex-shrink: 1;
+}
+.crumb {
+  background: none; border: none; padding: 2px 3px; border-radius: 5px;
+  font-size: 14px; font-weight: 700; color: var(--text-muted); cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px;
+}
+.crumb:hover:not(:disabled) { color: var(--text); background: var(--bg-hover); }
+.crumb:disabled { color: var(--text); cursor: default; }
+.crumbCurrent { color: var(--text); }
+.crumbSep { color: var(--text-faint); font-size: 12px; flex-shrink: 0; }
 .spacer { flex: 1; }
 .btnBar { white-space: nowrap; }
 
@@ -179,19 +204,235 @@
 .taskHint { font-size: 11.5px; color: var(--text-faint); }
 
 /* ── body: deck + stage ──────────────────────────────────────────────────── */
-.body { flex: 1; display: grid; grid-template-columns: 178px 1fr; min-height: 0; }
+.body { flex: 1; display: grid; grid-template-columns: 264px 1fr; min-height: 0; }
+/* The inspector column only exists in the grid template while a photo is selected —
+   collapsed to nothing otherwise, so the grid gets the full width back immediately. */
+.bodyWithInspector { grid-template-columns: 264px 1fr 260px; }
 
-/* left verdict deck */
+/* ── RIGHT INSPECTOR ─────────────────────────────────────────────────────── */
+.inspector {
+  display: flex; flex-direction: column; gap: 14px; padding: 14px 13px;
+  border-left: 1px solid var(--border); background: var(--bg-elevated); overflow-y: auto;
+}
+.inspHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.inspTitle {
+  font-size: 13px; font-weight: 700; color: var(--text); word-break: break-all;
+}
+.inspClose {
+  background: none; border: none; color: var(--text-faint); font-size: 18px;
+  line-height: 1; cursor: pointer; flex-shrink: 0;
+}
+.inspClose:hover { color: var(--text); }
+.inspSection { display: flex; flex-direction: column; gap: 6px; }
+.inspList { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0; }
+.inspList dt { font-size: 11px; color: var(--text-faint); }
+.inspList dd {
+  margin: 0; font-size: 12px; color: var(--text); text-align: right;
+  font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis;
+}
+.inspGood { color: var(--selected); }
+.inspBad { color: var(--rejected); }
+.inspGroups { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+.inspGroupChip {
+  font-size: 10.5px; padding: 3px 8px; border-radius: 20px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg));
+  color: var(--text-muted); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.inspCullRow { display: flex; align-items: center; gap: 8px; }
+.inspCullLabel { font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.inspReason { font-size: 11.5px; color: var(--text-faint); margin-top: 4px; }
+
+/* left panel: current folder + real directory tree + compact status, THEN the
+   existing progress ring / distribution bar / error panel / keyboard hints. */
 .deck {
-  display: flex; flex-direction: column; gap: 18px; padding: 18px 14px;
+  display: flex; flex-direction: column; gap: 16px; padding: 16px 12px;
   border-right: 1px solid var(--border); background: var(--bg-elevated); overflow-y: auto;
 }
 
-.ring { position: relative; width: 96px; height: 96px; margin: 2px auto 0; flex-shrink: 0; }
+/* ── CURRENT FOLDER — which real folder the grid is showing right now ──────── */
+.dirCurrent {
+  padding: 10px 11px; background: var(--bg); border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.dirCurrentLabel {
+  font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--text-faint); margin-bottom: 5px;
+}
+.dirCurrentPath {
+  font-size: 12.5px; font-weight: 600; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dirCurrentCount {
+  font-size: 11.5px; color: var(--text-muted); margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── DIRECTORY — compact file-browser tree, not cards ───────────────────────
+   Deliberately plain rows: a folder browser earns its keep by being scannable at a
+   glance, so no icons beyond a small folder glyph and no per-row chrome beyond the
+   selected state. */
+.dirHeader {
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase;
+  color: var(--text-faint); margin-bottom: 7px; padding: 0 2px;
+}
+.dirSection { display: flex; flex-direction: column; min-height: 0; }
+.dirTree { display: flex; flex-direction: column; }
+.dirRow {
+  display: flex; align-items: center; gap: 7px; width: 100%; text-align: left;
+  padding: 6px 8px; border-radius: 7px; border: 1px solid transparent;
+  background: none; color: var(--text-muted); font-size: 12.5px; cursor: pointer;
+  transition: background 0.12s var(--ease), border-color 0.12s var(--ease), color 0.12s var(--ease);
+}
+/* Hovered folder: very subtle background only — this is a file browser, not a card list. */
+.dirRow:hover { background: var(--bg-hover); color: var(--text); }
+.dirRowOn {
+  /* Translucent accent fill + a two-hue border glow (cyan into violet) — restrained:
+     one soft outer glow, not a neon outline. */
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg));
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--hue-home) 30%, transparent),
+    0 0 10px -3px var(--accent);
+  color: var(--text); font-weight: 600;
+}
+.dirChev {
+  width: 14px; flex-shrink: 0; text-align: center; color: var(--text-faint);
+  font-size: 10px; cursor: pointer;
+}
+.dirChevSpacer { width: 14px; flex-shrink: 0; }
+.dirRow svg { flex-shrink: 0; color: var(--text-faint); }
+.dirRowOn svg { color: var(--accent); }
+.dirName {
+  flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
+.dirCount {
+  font-size: 11px; color: var(--text-faint); font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.dirRowOn .dirCount { color: var(--text-muted); }
+
+/* ── CULLING STATUS — the old primary filter list, now compact and secondary ── */
+.statusSection { display: flex; flex-direction: column; }
+.statusList { display: flex; flex-direction: column; gap: 3px; }
+.statusItem {
+  --tone: var(--text-faint);
+  display: flex; align-items: center; gap: 9px; width: 100%; text-align: left;
+  background: none; border: 1px solid transparent; border-radius: 8px;
+  padding: 6px 8px; cursor: pointer; color: var(--text-muted); font-size: 12.5px;
+  transition: background 0.12s var(--ease), color 0.12s var(--ease);
+}
+.statusItem:hover { color: var(--text); }
+.statusItem.deckOn {
+  color: var(--text);
+  background: color-mix(in srgb, var(--tone) 15%, var(--bg));
+  box-shadow: inset 3px 0 0 var(--tone);
+}
+
+/* ── SMART GROUPS — same row shape as Catalog/status, deliberately different dot so
+   "the AI thinks this" reads apart from "this file lives here" (FOLDERS below it). ── */
+.groupSection { display: flex; flex-direction: column; }
+.groupItem {
+  display: flex; align-items: center; gap: 9px; width: 100%; text-align: left;
+  background: none; border: 1px solid transparent; border-radius: 8px;
+  padding: 6px 8px; cursor: pointer; color: var(--text-muted); font-size: 12.5px;
+  transition: background 0.12s var(--ease), color 0.12s var(--ease);
+}
+.groupItem:hover { color: var(--text); background: var(--bg-hover); }
+.groupItem.deckOn {
+  color: var(--text); font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg));
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.groupDot {
+  width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0;
+  background: linear-gradient(135deg, var(--accent), var(--hue-home));
+}
+.classifyBtn {
+  width: 100%; padding: 8px 10px; border-radius: 8px; margin-top: 2px;
+  border: 1px dashed var(--border-strong); background: none; color: var(--text-muted);
+  font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.classifyBtn:hover:not(:disabled) { color: var(--text); border-color: var(--accent); }
+.classifyBtn:disabled { opacity: 0.6; cursor: default; }
+
+/* Group row thumbnail + confidence — a real sample frame and a real average score,
+   never a placeholder swatch. */
+.groupThumb {
+  width: 22px; height: 22px; border-radius: 5px; object-fit: cover; flex-shrink: 0;
+  background: var(--bg-hover);
+}
+.groupConf {
+  font-size: 9.5px; color: var(--text-faint); font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.groupCheck {
+  width: 14px; height: 14px; flex-shrink: 0; accent-color: var(--accent);
+}
+.groupMenuBtn {
+  flex-shrink: 0; background: none; border: none; color: var(--text-faint);
+  cursor: pointer; padding: 2px 4px; border-radius: 4px; font-size: 13px; line-height: 1;
+  opacity: 0; transition: opacity 0.1s var(--ease);
+}
+.groupItem:hover .groupMenuBtn, .groupMenuOpen { opacity: 1; }
+.groupMenuBtn:hover { background: var(--bg-hover); color: var(--text); }
+.groupMenuPop {
+  position: absolute; z-index: 20; margin-top: 24px; background: var(--bg-elevated, var(--bg));
+  border: 1px solid var(--border-strong); border-radius: 8px; padding: 4px;
+  box-shadow: 0 8px 24px -6px rgba(0,0,0,0.4); min-width: 120px;
+}
+.groupMenuPop button {
+  display: block; width: 100%; text-align: left; background: none; border: none;
+  color: var(--text-muted); font-size: 12px; padding: 6px 8px; border-radius: 5px; cursor: pointer;
+}
+.groupMenuPop button:hover { background: var(--bg-hover); color: var(--text); }
+
+.groupSectionHead {
+  display: flex; align-items: center; justify-content: space-between; margin-bottom: 7px;
+}
+.groupHeadBtns { display: flex; gap: 4px; }
+.groupIconBtn {
+  background: none; border: none; color: var(--text-faint); cursor: pointer;
+  padding: 2px 5px; border-radius: 5px; font-size: 12px;
+}
+.groupIconBtn:hover { background: var(--bg-hover); color: var(--text); }
+.groupIconBtn.on { color: var(--accent); }
+
+.mergeBar {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  margin: 4px 0 6px; padding: 6px 8px; border-radius: 7px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg)); font-size: 11.5px;
+  color: var(--text-muted);
+}
+.mergeBar button {
+  background: var(--accent); color: var(--bg); border: none; border-radius: 6px;
+  padding: 4px 9px; font-size: 11px; font-weight: 600; cursor: pointer;
+}
+.mergeBar button:disabled { opacity: 0.4; cursor: default; }
+.mergeBarCancel {
+  background: none !important; color: var(--text-faint) !important; font-weight: 400 !important;
+}
+
+/* Smart search input above Smart Groups. */
+.searchBox { position: relative; margin-bottom: 8px; }
+.searchInput {
+  width: 100%; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border-strong);
+  background: var(--bg-hover); color: var(--text); font-size: 12.5px;
+}
+.searchInput::placeholder { color: var(--text-faint); }
+.searchHint {
+  font-size: 10.5px; color: var(--text-faint); margin: 4px 2px 8px;
+}
+
+.ring {
+  position: relative; width: 96px; height: 96px; margin: 2px auto 0; flex-shrink: 0;
+  /* Subtle blue/violet ambient glow behind the ring itself — a filter, not a box-shadow,
+     so it follows the circular shape instead of squaring it off. */
+  filter: drop-shadow(0 0 7px color-mix(in srgb, var(--accent) 35%, transparent))
+          drop-shadow(0 0 12px color-mix(in srgb, var(--hue-home) 18%, transparent));
+}
 .ringSvg { width: 100%; height: 100%; transform: rotate(-90deg); }
 .ringBg { fill: none; stroke: var(--bg-sunken); stroke-width: 6; }
 .ringFg {
-  fill: none; stroke: var(--gold); stroke-width: 6; stroke-linecap: round;
+  fill: none; stroke: var(--accent); stroke-width: 6; stroke-linecap: round;
   transition: stroke-dashoffset 0.45s var(--ease);
 }
 .ringText {
@@ -259,7 +500,7 @@
    the photo inside it (simultaneous contrast) — which is why Lightroom's is gray.
    So the spill is a bloom BEHIND the photo, falling off to neutral before it reaches
    the frame edge, and its whole strength is `--photo-glow` in theme/global.css.
-   Set that to 0 for a neutral gutter; nothing else needs to change. */
+   Set that to 0 to make the photo gutters neutral again without touching any other styling. */
 .stage {
   position: relative; display: grid; place-items: center;
   min-height: 0; padding: 20px;
@@ -269,6 +510,7 @@
       transparent 72%),
     var(--bg-sunken);
 }
+
 /* The box FILLS the stage; the photo scales inside it.
    It used to be content-sized (max-width/max-height: 100%) with overflow:hidden, and the
    image's own `max-height: 100%` was then a percentage of a parent whose size depended on
@@ -450,17 +692,6 @@
 .sort select:hover { border-color: var(--accent); }
 .sort select:focus { outline: none; border-color: var(--accent); }
 
-/* Tile "open larger" button — top-left, appears on hover. */
-.tileView {
-  position: absolute; top: 6px; left: 10px; z-index: 3;
-  width: 24px; height: 24px; border-radius: 4px; cursor: pointer;
-  border: 1px solid rgba(255,255,255,0.22); background: rgba(0,0,0,0.55); color: #fff;
-  font-size: 13px; line-height: 1; display: grid; place-items: center;
-  opacity: 0; transition: opacity 0.12s, background 0.12s;
-}
-.tile:hover .tileView { opacity: 1; }
-.tileView:hover { background: rgba(0,0,0,0.85); border-color: var(--accent); }
-
 /* ── LOUPE overlay (open a photo full-screen) ────────────────────────────── */
 .lbOverlay {
   position: fixed; inset: 0; z-index: 200;
@@ -518,6 +749,51 @@
     radial-gradient(120% 120% at 50% 0%, rgba(255,255,255,0.015), transparent 60%),
     #050506;
 }
+
+/* ── CATALOG OVERVIEW — one thin strip, real numbers, minimal vertical cost ──────── */
+.overview {
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  padding: 8px 12px; margin-bottom: 12px; border-radius: 9px;
+  background: var(--bg-elevated); border: 1px solid var(--border);
+}
+.ovStat { font-size: 12px; color: var(--text-muted); }
+.ovStat b {
+  color: var(--text); font-variant-numeric: tabular-nums; font-weight: 700; margin-right: 4px;
+}
+.ovNeutral { color: var(--text) !important; }
+.ovSel { color: var(--selected) !important; }
+.ovRej { color: var(--rejected) !important; }
+.ovExt { color: var(--extra) !important; }
+.ovBar {
+  flex: 1; min-width: 80px; height: 4px; border-radius: 3px; overflow: hidden;
+  background: var(--bg-sunken);
+}
+.ovBarFill {
+  height: 100%; border-radius: 3px;
+  background: linear-gradient(90deg, var(--accent), var(--hue-home));
+  transition: width 0.4s var(--ease);
+}
+.aiGroupsToggle {
+  margin-left: auto; background: none; border: none; color: var(--text-muted);
+  font-size: 11.5px; font-weight: 700; letter-spacing: 0.03em; cursor: pointer;
+}
+.aiGroupsToggle:hover { color: var(--text); }
+
+/* Compact AI Groups chip row — collapsed by default, one line, never a second grid. */
+.aiGroupsRow {
+  display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px;
+}
+.aiGroupChip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 10px; border-radius: 20px; font-size: 11.5px; font-weight: 600;
+  background: var(--bg-elevated); border: 1px solid var(--border); color: var(--text-muted);
+  cursor: pointer;
+}
+.aiGroupChip:hover { color: var(--text); border-color: var(--border-strong); }
+.aiGroupChipOn {
+  color: var(--on-accent); background: var(--accent); border-color: var(--accent);
+}
+.aiGroupCount { font-variant-numeric: tabular-nums; opacity: 0.85; }
 /* ── Contact-sheet grid: a pro culling instrument ────────────────────────────
    Tight frames, a bold colour BAR down the left edge for the verdict, mono
    metadata, and a slide-mount inner frame. Rejects desaturate and recede so the
@@ -528,9 +804,11 @@
 }
 .tile {
   --verdict: transparent;
-  position: relative; aspect-ratio: 3 / 2; border-radius: 3px; overflow: hidden;
+  position: relative; aspect-ratio: 3 / 2; border-radius: 7px; overflow: hidden;
   cursor: pointer; background: #0a0a0c;
-  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.05);   /* slide-mount frame */
+  /* Unreviewed: a plain slide-mount frame, no colour at all — "no strong indicator"
+     is the point, so an unmarked photo never has to compete with a marked one. */
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.05);
   transition: box-shadow 0.12s var(--ease), transform 0.1s var(--ease);
 }
 .tile img {
@@ -547,23 +825,36 @@
   z-index: 5;
 }
 .tileActive { box-shadow: inset 0 0 0 2px var(--gold), 0 6px 20px rgba(0,0,0,0.55); z-index: 6; }
+/* A verdict is a subtle EDGE GLOW in its colour, on top of whatever hover/active
+   already contributes — never a filled border, which would fight the photo for
+   attention. `--verdict` is transparent for an unreviewed frame, so this rule
+   costs nothing when there is no verdict to show. */
+.gSel, .gExt, .gRej {
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.05),
+    0 0 0 1px color-mix(in srgb, var(--verdict) 55%, transparent),
+    0 0 14px -4px var(--verdict);
+}
+.gSel:hover, .gExt:hover, .gRej:hover {
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.18),
+    0 0 0 1px color-mix(in srgb, var(--verdict) 70%, transparent),
+    0 0 18px -3px var(--verdict), 0 6px 20px rgba(0,0,0,0.55);
+}
 .gSel { --verdict: var(--selected); }
 .gExt { --verdict: var(--extra); }
 .gRej { --verdict: var(--rejected); }
 .gRej img { opacity: 0.42; filter: grayscale(0.55) contrast(0.95); }
 .gRej:hover img { opacity: 0.95; filter: none; }
 
-.tileTag {
-  position: absolute; top: 5px; right: 5px; z-index: 3;
-  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 3px;
-  display: grid; place-items: center; font-size: 9px; font-weight: 800; letter-spacing: 0.5px;
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  background: rgba(0,0,0,0.55); backdrop-filter: blur(4px);
+/* Small circular status dot — KEEP/EXTRA/REJECT read at a glance without a label
+   sitting on top of the photograph. */
+.tileDot {
+  position: absolute; top: 7px; right: 7px; z-index: 3;
+  width: 9px; height: 9px; border-radius: 50%;
+  box-shadow: 0 0 0 2px rgba(0,0,0,0.55), 0 0 6px -1px currentColor;
 }
-/* letter is the verdict colour on a dark chip — quieter than a filled pill */
-.tSel { color: var(--selected); }
-.tExt { color: var(--extra); }
-.tRej { color: var(--rejected); }
+.tSel { background: var(--selected); color: var(--selected); }
+.tExt { background: var(--extra); color: var(--extra); }
+.tRej { background: var(--rejected); color: var(--rejected); }
 .tileName {
   position: absolute; left: 9px; bottom: 5px; z-index: 3;
   font-size: 9.5px; letter-spacing: 0.3px; font-variant-numeric: tabular-nums;
@@ -589,6 +880,40 @@
 .tRejBtn:hover, .tRejBtn.tileOn { background: var(--rejected); color: #2a0f10; }
 .tExtBtn:hover, .tExtBtn.tileOn { background: var(--extra); color: #241f0d; }
 .tSelBtn:hover, .tSelBtn.tileOn { background: var(--selected); color: #0d2417; }
+
+/* Render more of the current view. A real count, not a "next page" fiction — the
+   number is exactly what is about to be added to the DOM. */
+.loadMore {
+  display: block; margin: 4px auto 10px; padding: 9px 22px; border-radius: 9px;
+  border: 1px solid var(--border-strong); background: var(--bg-elevated); color: var(--text-muted);
+  font-size: 12.5px; font-weight: 600; cursor: pointer;
+}
+.loadMore:hover { color: var(--text); border-color: var(--accent); }
+
+/* ── bottom bar — a workspace strip fused to the RGB ambient, not a page footer ──
+   Same surface treatment as the top bar (translucent elevated panel, thin border) so
+   the two read as one instrument frame around the grid rather than a separate widget. */
+.bottomBar {
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+  gap: 14px; flex-shrink: 0; padding: 8px 18px;
+  border-top: 1px solid var(--border); background: var(--bg-elevated);
+}
+.bbLeft {
+  font-size: 12px; color: var(--text-faint); font-variant-numeric: tabular-nums;
+  justify-self: start;
+}
+.bbDensity {
+  display: inline-flex; align-items: center; gap: 2px; justify-self: center;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 3px;
+}
+.bbDensityBtn {
+  border: none; background: none; color: var(--text-muted); cursor: pointer;
+  font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums;
+  padding: 4px 11px; border-radius: 6px;
+}
+.bbDensityBtn:hover { color: var(--text); background: var(--bg-elevated); }
+.bbDensityOn { color: var(--on-accent); background: var(--accent); }
+.bbRight { justify-self: end; }
 
 /* ── COMPARE mode ────────────────────────────────────────────────────────── */
 .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; width: 100%; height: 100%; }

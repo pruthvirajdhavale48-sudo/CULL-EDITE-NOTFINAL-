@@ -39,6 +39,32 @@ export const api = {
         { method: "POST", body: JSON.stringify({ catalogs, targets }) }),
   trainTargets: () => req("/style/train-targets"),
 
+  // Smart Groups / AI classification — never wired to any screen until now. `getCategories`
+  // 404s/409s until POST classify has run at least once; callers must treat that as
+  // "no data yet", never as an error to surface loudly.
+  getCategories: (id) => req(`/jobs/${id}/categories`),
+  startClassify: (id, preset) =>
+    req(`/jobs/${id}/classify`, { method: "POST", body: JSON.stringify({ preset }) }),
+  classifyStatus: (id) => req(`/jobs/${id}/classify/status`),
+  // One photo's manual category correction — ALWAYS wins over the automatic labels.
+  // `keys` is the frame's complete desired set: including a new key adds it, omitting
+  // one that was there removes it.
+  correctFrameCategories: (id, basename, keys) =>
+    req(`/jobs/${id}/frames/${encodeURIComponent(basename)}/categories`,
+        { method: "POST", body: JSON.stringify({ keys }) }),
+  renameCategory: (id, key, name) =>
+    req(`/jobs/${id}/categories/rename`, { method: "POST", body: JSON.stringify({ key, name }) }),
+  mergeCategories: (id, from_keys, into_key) =>
+    req(`/jobs/${id}/categories/merge`,
+        { method: "POST", body: JSON.stringify({ from_keys, into_key }) }),
+  // Attribute search over classification metadata — a plain AND-of-tokens filter, not
+  // an LLM call, so it's instant and costs nothing extra.
+  searchCategories: (id, q) =>
+    req(`/jobs/${id}/categories/search?q=${encodeURIComponent(q)}`),
+  // `job_id` in the path is unused by the handler (the taxonomy is global) — any job
+  // id works, so callers pass whichever one they already have on screen.
+  categoryTaxonomy: (id) => req(`/jobs/${id}/categories/taxonomy`),
+
   listJobs: () => req("/jobs"),
   // History shows RUNS, not jobs: one click of Edit/Cull fans out into a job per folder.
   listRuns: () => req("/jobs/runs"),

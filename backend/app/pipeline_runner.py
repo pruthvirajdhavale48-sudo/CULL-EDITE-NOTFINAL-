@@ -161,8 +161,25 @@ def _run_classification(job_id: str, preset: Optional[str], retry_failed: bool,
         job.progress = {**(job.progress or {}), "classification": {
             "stage": stage, "processed": done, "total": total, "message": message}}
 
+    # Manual corrections must survive a rerun (spec section 11: "future classification
+    # logic should learn from corrections"). classify_async takes `manual` fresh every
+    # call rather than reading job state itself, so it has to be rebuilt here from
+    # whatever manifest is already on disk — keyed by frame index, matching this run's
+    # `frames` order rather than the old manifest's, since a rerun can follow an ingest
+    # that added or removed frames.
+    manual_by_index: dict = {}
+    prev = getattr(job, "categories", None) or {}
+    if prev.get("frames"):
+        manual_by_basename = {pf.get("basename"): pf.get("manual")
+                              for pf in prev["frames"] if pf.get("manual")}
+        for i, f in enumerate(job.frames):
+            m = manual_by_basename.get(f.basename)
+            if m:
+                manual_by_index[i] = list(m)
+
     try:
         result, run = classify_async(job.frames, None, run=run, preset=preset,
+                                     manual=manual_by_index or None,
                                      cancel_event=cancel_event,
                                      progress_cb=progress_cb, on_state=on_state,
                                      job_id=job_id)

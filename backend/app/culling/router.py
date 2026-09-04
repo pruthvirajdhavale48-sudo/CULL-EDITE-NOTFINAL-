@@ -1,7 +1,7 @@
 """FastAPI routes for Module 2 — culling."""
 from __future__ import annotations
 
-from typing import Optional
+from typing import Dict, Optional
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict
@@ -168,6 +168,178 @@ def api_taxonomy():
                        for k, c in tax.event.items()},
             "subjects": {k: {"label": c.label} for k, c in tax.subject.items()},
             "photo_types": {k: {"label": c.label} for k, c in tax.photo_type.items()}}
+
+
+class CorrectionKeysBody(BaseModel):
+    keys: list[str]   # the FULL desired manual category set for this frame
+
+
+@router.post("/{job_id}/frames/{basename}/categories")
+def api_correct_frame_categories(job_id: str, basename: str, body: CorrectionKeysBody):
+    """One photo's manual category correction (spec sections 10-11).
+
+    `keys` is the complete set the photographer wants on this frame — sending an empty
+    list clears every manual override and falls back to the automatic labels; sending a
+    key that isn't already present is how "manually add a photo to a category" happens;
+    omitting a key that was there is how "remove a category assignment" happens. This
+    mirrors `apply_manual`'s existing whole-axis-override design (used for bride/groom
+    corrections) rather than inventing a second, add/remove-flavoured mechanism.
+
+    ALWAYS wins over automatic classification, and is persisted so a later `/classify`
+    rerun's `manual` map (built from `job.categories`) reapplies it rather than losing it.
+    """
+    try:
+        job = Job.load(job_id)
+    except Exception as e:
+        raise HTTPException(404, f"job not found: {e}")
+    manifest = getattr(job, "categories", None)
+    if not manifest:
+        raise HTTPException(409, "job has not been categorised — run /classify first")
+
+    from .categorize import load_taxonomy
+    from .categorize.manifest_io import result_from_manifest
+    from .categorize.labels import apply_manual
+
+    tax = load_taxonomy()
+    result = result_from_manifest(manifest, tax)
+    frame = next((fc for fc in result.frames if fc.basename == basename), None)
+    if frame is None:
+        raise HTTPException(404, "frame not in this job's classification manifest")
+
+    apply_manual(frame, body.keys, tax)
+    job.categories = result.to_manifest()
+    job.save()
+    return {"job_id": job_id, "basename": basename,
+            "categories": frame.to_dict()["categories"], "manual": frame.manual}
+
+
+class RenameCategoryBody(BaseModel):
+    key: str
+    name: str
+
+
+@router.post("/{job_id}/categories/rename")
+def api_rename_category(job_id: str, body: RenameCategoryBody):
+    """Rename a category as it appears in THIS job only — never edits the shared
+    taxonomy file, so it can't rename the category for every other project. Every
+    existing label under that key is relabelled, and the name is remembered on the
+    manifest so future reads (and a later /classify rerun) keep showing it."""
+    try:
+        job = Job.load(job_id)
+    except Exception as e:
+        raise HTTPException(404, f"job not found: {e}")
+    manifest = getattr(job, "categories", None)
+    if not manifest:
+        raise HTTPException(409, "job has not been categorised — run /classify first")
+
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(422, "name cannot be empty")
+    n = 0
+    for f in manifest.get("frames", []):
+        for c in f.get("categories", []):
+            if c.get("key") == body.key:
+                c["name"] = name
+                n += 1
+    renames = dict(manifest.get("label_renames") or {})
+    renames[body.key] = name
+    manifest["label_renames"] = renames
+    manifest["collections"] = _recount_collections(manifest)
+    job.categories = manifest
+    job.save()
+    return {"job_id": job_id, "key": body.key, "name": name, "relabelled": n,
+            "collections": manifest["collections"]}
+
+
+class MergeCategoriesBody(BaseModel):
+    from_keys: list[str]
+    into_key: str
+
+
+@router.post("/{job_id}/categories/merge")
+def api_merge_categories(job_id: str, body: MergeCategoriesBody):
+    """Fold one or more categories into another, across every frame. A photo already in
+    both keeps the higher confidence label rather than ending up with a duplicate."""
+    try:
+        job = Job.load(job_id)
+    except Exception as e:
+        raise HTTPException(404, f"job not found: {e}")
+    manifest = getattr(job, "categories", None)
+    if not manifest:
+        raise HTTPException(409, "job has not been categorised — run /classify first")
+    if body.into_key in body.from_keys:
+        raise HTTPException(422, "into_key cannot be one of from_keys")
+
+    from_set = set(body.from_keys)
+    into_name = None
+    for f in manifest.get("frames", []):
+        cats = f.get("categories", [])
+        into = next((c for c in cats if c.get("key") == body.into_key), None)
+        moved = [c for c in cats if c.get("key") in from_set]
+        if not moved:
+            continue
+        if into_name is None:
+            into_name = (into or moved[0]).get("name")
+        if into is None:
+            best = max(moved, key=lambda c: c.get("confidence", 0))
+            best["key"] = body.into_key
+            best["name"] = into_name
+            cats = [c for c in cats if c is best or c.get("key") not in from_set]
+        else:
+            into["confidence"] = max([into.get("confidence", 0)] + [m.get("confidence", 0) for m in moved])
+            cats = [c for c in cats if c.get("key") not in from_set]
+        f["categories"] = cats
+        if f.get("event") in from_set:
+            f["event"] = body.into_key
+        if f.get("scene") in from_set:
+            f["scene"] = body.into_key
+        if f.get("primary_subject") in from_set:
+            f["primary_subject"] = body.into_key
+
+    manifest["collections"] = _recount_collections(manifest)
+    job.categories = manifest
+    job.save()
+    return {"job_id": job_id, "into": body.into_key, "from": body.from_keys,
+            "collections": manifest["collections"]}
+
+
+def _recount_collections(manifest: dict) -> dict:
+    counts: Dict[str, int] = {}
+    for f in manifest.get("frames", []):
+        for c in f.get("categories", []):
+            name = c.get("name") or c.get("key")
+            counts[name] = counts.get(name, 0) + 1
+    return dict(sorted(counts.items(), key=lambda kv: -kv[1]))
+
+
+@router.get("/{job_id}/categories/search")
+def api_search_categories(job_id: str, q: str):
+    """Attribute search over classification metadata (spec section 9): "bride haldi
+    candid" requires ALL of bride/haldi/candid among a frame's labels, matched against
+    the category name/key text — a plain, fast, deterministic filter, not a model call,
+    so it costs nothing extra and never blocks on inference.
+    """
+    try:
+        job = Job.load(job_id)
+    except Exception as e:
+        raise HTTPException(404, f"job not found: {e}")
+    manifest = getattr(job, "categories", None)
+    if not manifest:
+        raise HTTPException(409, "job has not been categorised — run /classify first")
+
+    tokens = [t for t in q.lower().replace("-", " ").split() if t]
+    if not tokens:
+        return {"job_id": job_id, "query": q, "matched": [], "n_matched": 0}
+
+    matched = []
+    for f in manifest.get("frames", []):
+        haystack = " ".join(
+            [c.get("name", "") for c in f.get("categories", [])]
+            + [f.get("event") or "", f.get("scene") or "", f.get("primary_subject") or ""]
+        ).lower()
+        if all(tok in haystack for tok in tokens):
+            matched.append(f.get("basename"))
+    return {"job_id": job_id, "query": q, "matched": matched, "n_matched": len(matched)}
 
 
 @router.post("/{job_id}/categories/swap-principals")

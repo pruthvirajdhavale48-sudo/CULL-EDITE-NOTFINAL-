@@ -4,6 +4,7 @@ import s from "./CullingReview.module.css";
 import { api, dialogs } from "../api.js";
 import { IconArrowLeft, IconSliders, IconFilter, IconChevronDown, IconLayout, IconList, IconChevronRight, IconMinimize, IconClose, IconInfo, IconCheck, IconAlert, IconClock, IconSparkles, IconTimer, IconCheckCircle, IconAlertCircle, IconFolder } from "../icons.jsx";
 import CullSettings, { loadCullSettings } from "../CullSettings.jsx";
+import ClassificationSettings from "../components/ClassificationSettings.jsx";
 import { bucketVars } from "../lib/bucketColors.js";
 import { useTasks } from "../TaskManager.jsx";
 import { buildTreeFromFolders, subtreePaths } from "../lib/folderTree.js";
@@ -346,6 +347,18 @@ export default function CullingReview({ jobId, jobName, onBack }) {
   const [groupFilter, setGroupFilter] = useState(null);       // a Smart Group name, or null
   const [aiFacet, setAiFacet] = useState(null);                // "duplicate" | "blink" | "blur" | null
   const [showAiGroups, setShowAiGroups] = useState(false);
+  // Smart search (spec section 9) — a set of matched basenames, or null when no query
+  // is active. Kept separate from `groupFilter` so the two can't fight over one slot.
+  const [catQuery, setCatQuery] = useState("");
+  const [catSearchMatched, setCatSearchMatched] = useState(null);
+  const [catSearchBusy, setCatSearchBusy] = useState(false);
+  const [showClassifySettings, setShowClassifySettings] = useState(false);
+  // Rename/merge: a group name picked with the row's ⋯ menu, plus a merge selection
+  // when the photographer is folding several groups into one.
+  const [groupMenuFor, setGroupMenuFor] = useState(null);
+  const [renamingGroup, setRenamingGroup] = useState(null);   // [name, key] or null
+  const [mergeMode, setMergeMode] = useState(false);
+  const [mergeSelection, setMergeSelection] = useState(() => new Set());
   const [dirExpanded, setDirExpanded] = useState(() => new Set());
   // How many of `view` are actually mounted to the DOM at once. Real windowing, not a
   // cosmetic label: thousands of <img> tags at once is what makes a big shoot feel slow,
@@ -485,6 +498,26 @@ export default function CullingReview({ jobId, jobName, onBack }) {
     return () => { cancelled = true; if (timer) clearTimeout(timer); };
   }, [isCatalogMode, jobId]);
 
+  // Smart search (spec section 9) — debounced so typing "bride haldi candid" doesn't
+  // fire a request per keystroke. An empty query clears the filter rather than matching
+  // everything, so the grid falls back to whatever status/group filter was already set.
+  useEffect(() => {
+    const q = catQuery.trim();
+    if (!q || !jobId) { setCatSearchMatched(null); setCatSearchBusy(false); return; }
+    setCatSearchBusy(true);
+    const t = setTimeout(async () => {
+      try {
+        const r = await api.searchCategories(jobId, q);
+        setCatSearchMatched(new Set(r.matched || []));
+      } catch {
+        setCatSearchMatched(new Set());   // not classified yet / no match — empty, not an error
+      } finally {
+        setCatSearchBusy(false);
+      }
+    }, 350);
+    return () => clearTimeout(t);
+  }, [catQuery, jobId]);
+
   // {basename -> Set of Smart Group names that frame actually earned}. Keyed by
   // basename rather than array position — the classification pass and the live frame
   // list are two separate fetches and must not be assumed to stay index-aligned.
@@ -504,6 +537,25 @@ export default function CullingReview({ jobId, jobName, onBack }) {
   const smartGroups = useMemo(() => {
     const c = catData?.collections || {};
     return Object.entries(c).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+  }, [catData]);
+
+  // Per-group metadata for the sidebar row: a real thumbnail (the first frame that
+  // actually earned the label) and a real average confidence — never invented, and
+  // absent (not zero) for a group whose frames somehow carry no confidence at all.
+  // Also the underlying taxonomy KEY (rename/merge address categories by key, since a
+  // name is just display text and can itself be the thing being renamed).
+  const groupMeta = useMemo(() => {
+    const m = new Map();
+    if (!catData?.frames) return m;
+    for (const fc of catData.frames) {
+      for (const c of (fc.categories || [])) {
+        let g = m.get(c.name);
+        if (!g) { g = { key: c.key, sample: fc.basename, sum: 0, n: 0 }; m.set(c.name, g); }
+        g.sum += c.confidence || 0;
+        g.n += 1;
+      }
+    }
+    return m;
   }, [catData]);
 
   // AI Groups — derived straight from signals every frame already carries, whether or
@@ -562,10 +614,14 @@ export default function CullingReview({ jobId, jobName, onBack }) {
     } else if (aiFacet === "blur") {
       base = base.filter((f) => !!f.focus_flag);
     }
+    // Smart search — additive to every other filter, same as the AI facets.
+    if (catSearchMatched) {
+      base = base.filter((f) => catSearchMatched.has(f.basename));
+    }
     const fn = SORTS[sort]?.fn;
     // Sort a COPY (never mutate `frames`); "Cull order" keeps the backend ranking untouched.
     return fn ? [...base].sort(fn) : base;
-  }, [dirFrames, filter, sort, groupFilter, aiFacet, frameGroups, dupGroupSizes]);
+  }, [dirFrames, filter, sort, groupFilter, aiFacet, frameGroups, dupGroupSizes, catSearchMatched]);
 
   // A straight cap, not an offset — slice(0, N) always starts from the first photo in
   // the current view, so switching folder/filter can never leave a stale window behind.
@@ -1113,18 +1169,121 @@ export default function CullingReview({ jobId, jobName, onBack }) {
               portrait" reads as categorically different from "this file lives here". */}
           {isCatalogMode && (
             <div className={s.groupSection}>
-              <div className={s.dirHeader}>Smart groups</div>
+              {/* Smart search (spec section 9) — an attribute filter over the same
+                  manifest Smart Groups reads, so it composes with the status/group
+                  filters rather than replacing them. */}
+              {!!smartGroups.length && (
+                <div className={s.searchBox}>
+                  <input className={s.searchInput} type="text" value={catQuery}
+                    placeholder="Search e.g. bride haldi candid…"
+                    onChange={(e) => setCatQuery(e.target.value)} />
+                  {catQuery.trim() && (
+                    <div className={s.searchHint}>
+                      {catSearchBusy ? "Searching…"
+                        : `${catSearchMatched ? catSearchMatched.size : 0} match${catSearchMatched?.size === 1 ? "" : "es"}`}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className={s.groupSectionHead}>
+                <div className={s.dirHeader} style={{ marginBottom: 0 }}>Smart groups</div>
+                {!!smartGroups.length && (
+                  <div className={s.groupHeadBtns}>
+                    <button className={`${s.groupIconBtn} ${mergeMode ? "on" : ""}`}
+                      title={mergeMode ? "Cancel merge" : "Merge groups"}
+                      onClick={() => { setMergeMode((v) => !v); setMergeSelection(new Set()); }}>
+                      ⇄
+                    </button>
+                    <button className={s.groupIconBtn} title="Classification settings"
+                      onClick={() => setShowClassifySettings(true)}>⚙</button>
+                  </div>
+                )}
+              </div>
+
+              {mergeMode && (
+                <div className={s.mergeBar}>
+                  <span>{mergeSelection.size ? `${mergeSelection.size} selected` : "Pick groups to merge"}</span>
+                  <span style={{ display: "flex", gap: 6 }}>
+                    <button className={s.mergeBarCancel}
+                      onClick={() => { setMergeMode(false); setMergeSelection(new Set()); }}>Cancel</button>
+                    <button disabled={mergeSelection.size < 2}
+                      onClick={async () => {
+                        const names = [...mergeSelection];
+                        const into = names[names.length - 1];
+                        const intoKey = groupMeta.get(into)?.key;
+                        const fromKeys = names.slice(0, -1)
+                          .map((n) => groupMeta.get(n)?.key).filter(Boolean);
+                        if (!intoKey || !fromKeys.length) return;
+                        try {
+                          const r = await api.mergeCategories(jobId, fromKeys, intoKey);
+                          setCatData((d) => d ? { ...d, collections: r.collections } : d);
+                          const cats = await api.getCategories(jobId).catch(() => null);
+                          if (cats) setCatData(cats);
+                        } catch { /* backend already reports 422/404 to the console via fetch */ }
+                        setMergeMode(false); setMergeSelection(new Set());
+                      }}>
+                      Merge into last picked
+                    </button>
+                  </span>
+                </div>
+              )}
+
               {smartGroups.length ? (
                 <div className={s.statusList}>
-                  {smartGroups.map(([name, n]) => (
-                    <button key={name}
-                      className={`${s.groupItem} ${groupFilter === name ? s.deckOn : ""}`}
-                      onClick={() => setGroupFilter(groupFilter === name ? null : name)}>
-                      <span className={s.groupDot} />
-                      <span className={s.deckName}>{name}</span>
-                      <span className={s.deckNum}>{n}</span>
-                    </button>
-                  ))}
+                  {smartGroups.map(([name, n]) => {
+                    const meta = groupMeta.get(name);
+                    const avgConf = meta && meta.n ? Math.round((meta.sum / meta.n) * 100) : null;
+                    return (
+                      <div key={name} style={{ position: "relative" }}>
+                        <button
+                          className={`${s.groupItem} ${groupFilter === name ? s.deckOn : ""}`}
+                          onClick={() => {
+                            if (mergeMode) {
+                              setMergeSelection((sel) => {
+                                const next = new Set(sel);
+                                next.has(name) ? next.delete(name) : next.add(name);
+                                return next;
+                              });
+                              return;
+                            }
+                            setGroupFilter(groupFilter === name ? null : name);
+                          }}>
+                          {mergeMode
+                            ? <input type="checkbox" className={s.groupCheck}
+                                checked={mergeSelection.has(name)} readOnly />
+                            : meta?.sample
+                              ? <img className={s.groupThumb}
+                                  src={api.framePreviewUrl(jobId, meta.sample, 60)}
+                                  alt="" loading="lazy" />
+                              : <span className={s.groupDot} />}
+                          <span className={s.deckName}>{name}</span>
+                          {avgConf != null && <span className={s.groupConf}>{avgConf}%</span>}
+                          <span className={s.deckNum}>{n}</span>
+                          {!mergeMode && (
+                            <span className={`${s.groupMenuBtn} ${groupMenuFor === name ? s.groupMenuOpen : ""}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setGroupMenuFor(groupMenuFor === name ? null : name);
+                              }}>⋯</span>
+                          )}
+                        </button>
+                        {groupMenuFor === name && (
+                          <div className={s.groupMenuPop}>
+                            <button onClick={() => {
+                              setRenamingGroup([name, meta?.key]);
+                              setGroupMenuFor(null);
+                            }}>Rename…</button>
+                            <button onClick={() => {
+                              setMergeMode(true);
+                              setMergeSelection(new Set([name]));
+                              setGroupMenuFor(null);
+                            }}>Merge…</button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               ) : (
                 <button className={s.classifyBtn} disabled={classifyRunning}
@@ -1318,12 +1477,9 @@ export default function CullingReview({ jobId, jobName, onBack }) {
                 {curFrame.confidence != null &&
                   <><dt>Edit model confidence</dt><dd>{Math.round(curFrame.confidence * 100)}%</dd></>}
               </dl>
-              {frameGroups.get(curFrame.basename) && (
-                <div className={s.inspGroups}>
-                  {[...frameGroups.get(curFrame.basename)].map((g) => (
-                    <span key={g} className={s.inspGroupChip}>{g}</span>
-                  ))}
-                </div>
+              {isCatalogMode && (
+                <CategoryChips jobId={jobId} basename={curFrame.basename}
+                  catData={catData} setCatData={setCatData} groupMeta={groupMeta} />
               )}
             </div>
 
@@ -1384,6 +1540,49 @@ export default function CullingReview({ jobId, jobName, onBack }) {
           onClose={() => setShowCullSettings(false)} />
       )}
 
+      {/* AI Classification settings — thresholds + Auto Classification ON/OFF (spec
+          section 7). Built earlier but never reachable from any screen; this is that
+          screen. Scoped to THIS job by default so a change here can't silently move
+          every other project's thresholds. */}
+      {showClassifySettings && (
+        <div className={s.analysisOverlay} onMouseDown={(e) => e.target === e.currentTarget && setShowClassifySettings(false)}>
+          <div className={s.groupMenuPop} style={{ position: "relative", margin: 0, width: 340, maxWidth: "90vw", padding: 16 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+              <b style={{ fontSize: 13 }}>AI Classification</b>
+              <button className={s.groupIconBtn} onClick={() => setShowClassifySettings(false)}>✕</button>
+            </div>
+            <ClassificationSettings jobId={jobId} />
+          </div>
+        </div>
+      )}
+
+      {/* Rename a Smart Group for this job (spec section 10). Relabels every occurrence
+          already on disk; never edits the shared taxonomy other projects use. */}
+      {renamingGroup && (
+        <div className={s.analysisOverlay} onMouseDown={(e) => e.target === e.currentTarget && setRenamingGroup(null)}>
+          <div className={s.groupMenuPop} style={{ position: "relative", margin: 0, width: 320, maxWidth: "90vw", padding: 16 }}>
+            <b style={{ fontSize: 13, display: "block", marginBottom: 10 }}>Rename "{renamingGroup[0]}"</b>
+            <input className={s.searchInput} autoFocus defaultValue={renamingGroup[0]}
+              onKeyDown={async (e) => {
+                if (e.key !== "Enter") return;
+                const name = e.currentTarget.value.trim();
+                const [, key] = renamingGroup;
+                if (!name || !key) { setRenamingGroup(null); return; }
+                try {
+                  const r = await api.renameCategory(jobId, key, name);
+                  setCatData((d) => d ? { ...d, collections: r.collections } : d);
+                  const cats = await api.getCategories(jobId).catch(() => null);
+                  if (cats) setCatData(cats);
+                } catch { /* rejected — the field stays open for another try */ return; }
+                setRenamingGroup(null);
+              }} />
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 12 }}>
+              <button className={s.mergeBarCancel} onClick={() => setRenamingGroup(null)}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }
@@ -1420,6 +1619,64 @@ function DirRow({ node, depth, label, expanded, onToggleExpand, selectedPath, on
           expanded={expanded} onToggleExpand={onToggleExpand}
           selectedPath={selectedPath} onSelect={onSelect} />
       ))}
+    </div>
+  );
+}
+
+/** One photo's category chips in the inspector — real labels, each removable, plus an
+ * add control drawn from the taxonomy this job's classifier already produced (spec
+ * sections 10-11). A correction is sent as the frame's COMPLETE desired key set, which
+ * is exactly what the backend's /categories endpoint (apply_manual) expects: the axis
+ * a correction touches is overridden wholesale, never patched key-by-key. */
+function CategoryChips({ jobId, basename, catData, setCatData, groupMeta }) {
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const fc = catData?.frames?.find((f) => f.basename === basename);
+  const cats = fc?.categories || [];
+  const manualSet = new Set(fc?.manual || []);
+
+  const commit = async (keys) => {
+    setBusy(true);
+    try {
+      await api.correctFrameCategories(jobId, basename, keys);
+      const fresh = await api.getCategories(jobId).catch(() => null);
+      if (fresh) setCatData(fresh);
+    } catch { /* the backend already validated; a stale UI here just won't update */ }
+    setBusy(false);
+  };
+
+  // Adding starts from every key currently held (manual ones, or — for a frame with no
+  // correction yet — the automatic ones), so one add doesn't silently drop the rest.
+  const currentKeys = () => (manualSet.size ? [...manualSet] : cats.map((c) => c.key));
+
+  if (!fc && !catData) return null;
+
+  const options = [...groupMeta.entries()]
+    .filter(([, m]) => m.key && !cats.some((c) => c.key === m.key))
+    .sort((a, b) => a[0].localeCompare(b[0]));
+
+  return (
+    <div className={s.inspGroups}>
+      {cats.map((c) => (
+        <span key={c.key} className={s.inspGroupChip} title={`${Math.round((c.confidence || 0) * 100)}% confidence${c.source === "manual" ? " · manual" : ""}`}>
+          {c.name}
+          <button type="button" disabled={busy}
+            onClick={() => commit(currentKeys().filter((k) => k !== c.key))}
+            style={{ background: "none", border: "none", color: "inherit", marginLeft: 5, cursor: "pointer", padding: 0, opacity: 0.6 }}
+            title="Remove this category">×</button>
+        </span>
+      ))}
+      {adding ? (
+        <select autoFocus disabled={busy} value=""
+          onChange={(e) => { if (e.target.value) commit([...currentKeys(), e.target.value]); setAdding(false); }}
+          onBlur={() => setAdding(false)}>
+          <option value="">Add category…</option>
+          {options.map(([name, m]) => <option key={m.key} value={m.key}>{name}</option>)}
+        </select>
+      ) : (
+        <span className={s.inspGroupChip} style={{ cursor: "pointer", opacity: 0.7 }}
+          onClick={() => setAdding(true)}>+ Add</span>
+      )}
     </div>
   );
 }
