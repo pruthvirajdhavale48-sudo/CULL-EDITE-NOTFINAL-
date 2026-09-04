@@ -298,7 +298,14 @@ def _run(job_id: str, cull: bool, cap: Optional[int],
                 f.bucket = None
             cull_job(job, delivery_cap=cap, progress_cb=prog, options=options)
 
-        job.progress = {"stage": "done", "processed": 1, "total": 1,
+        # `processed`/`total` here used to be a fixed 1/1 "done" sentinel — it computed
+        # a correct 100% (1/1), but the UI's "Photos Processed" stat card reads this same
+        # `done`/`total` pair directly, so it showed "1 Photos Processed of 1,781" the
+        # instant a job finished (1, not the real count) right next to a completion
+        # banner correctly saying "1,781 photos analyzed" from frameCount instead. Real
+        # counts here keep the same 100% (n/n) and fix that mismatch at the source.
+        n = len(job.frames)
+        job.progress = {"stage": "done", "processed": n, "total": n,
                         "current_label": "Culled" if cull else "Ready to review", "state": "done"}
         job.save()
         log.info("runner: job %s complete (cull=%s)", job_id, cull)
