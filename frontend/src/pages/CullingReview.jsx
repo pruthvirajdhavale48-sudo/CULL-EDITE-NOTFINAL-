@@ -232,9 +232,9 @@ function AnalysisProgressModal({
         <div className={s.analysisBody}>
           {/* Progress ring + stage */}
           <div className={s.progressSection}>
-            <svg viewBox="0 0 160 160" className={s.ringSvg}>
-              <circle className={s.ringBg} cx="80" cy="80" r={R} />
-              <circle className={s.ringFg} cx="80" cy="80" r={R}
+            <svg viewBox="0 0 160 160" className={s.apRingSvg}>
+              <circle className={s.apRingBg} cx="80" cy="80" r={R} />
+              <circle className={s.apRingFg} cx="80" cy="80" r={R}
                 strokeDasharray={indeterminate ? `${C * 0.28} ${C}` : C}
                 strokeDashoffset={indeterminate ? 0 : C * (1 - pct / 100)} />
             </svg>
@@ -249,7 +249,7 @@ function AnalysisProgressModal({
           {/* Stage indicator */}
           <div className={s.stageBar}>
             {stages.map((st, i) => (
-              <div key={st.id} className={`${s.stage} ${i === currentStage.stage ? s.stageActive : ""} ${i < currentStage.stage ? s.stageDone : ""}`}>
+              <div key={st.id} className={`${s.stepRow} ${i === currentStage.stage ? s.stageActive : ""} ${i < currentStage.stage ? s.stageDone : ""}`}>
                 <div className={s.stageDot} />
                 <div className={s.stageInfo}>
                   <span className={s.stageName}>{st.label}</span>
