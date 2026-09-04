@@ -360,10 +360,6 @@ export default function CullingReview({ jobId, jobName, onBack }) {
   const [mergeMode, setMergeMode] = useState(false);
   const [mergeSelection, setMergeSelection] = useState(() => new Set());
   const [dirExpanded, setDirExpanded] = useState(() => new Set());
-  // How many of `view` are actually mounted to the DOM at once. Real windowing, not a
-  // cosmetic label: thousands of <img> tags at once is what makes a big shoot feel slow,
-  // so raising this is a genuine (if blunt) trade of memory for "show me everything now".
-  const [pageSize, setPageSize] = useState(144);
   const [catalogPath, setCatalogPath] = useState(null);
   const [cullWrite, setCullWrite] = useState(null);
   const [colorLabels, setColorLabels] = useState(null);
@@ -637,9 +633,12 @@ export default function CullingReview({ jobId, jobName, onBack }) {
     return fn ? [...base].sort(fn) : base;
   }, [dirFrames, filter, sort, groupFilter, aiFacet, frameGroups, dupGroupSizes, catSearchMatched]);
 
-  // A straight cap, not an offset — slice(0, N) always starts from the first photo in
-  // the current view, so switching folder/filter can never leave a stale window behind.
-  const visibleView = useMemo(() => view.slice(0, pageSize), [view, pageSize]);
+  // No artificial cap — every photo in the current view is shown, full stop, per direct
+  // request ("i dont want these all photos fully shown" = don't hide any behind a "Show
+  // more" click). The tiles' own <img loading="lazy"> is what actually protects
+  // performance on a big shoot: the DOM nodes exist, but the browser only fetches and
+  // decodes each photo's bytes once it scrolls near the viewport, not all at once.
+  const visibleView = view;
 
   // When the filter changes the current photo often is not in the new view. findIndex
   // returns -1 and Math.max(0, -1) silently pinned it to 0, while `curFrame` could still
@@ -1504,13 +1503,6 @@ export default function CullingReview({ jobId, jobName, onBack }) {
                     onMark={(b) => markFrame(fid(f), b)} />
                 ))}
               </div>
-              {visibleView.length < view.length && (
-                <button className={s.loadMore}
-                  onClick={() => setPageSize((n) => n + Math.max(n, 144))}>
-                  Show {Math.min(view.length - visibleView.length, Math.max(pageSize, 144)).toLocaleString()} more
-                  {" "}({view.length - visibleView.length} remaining)
-                </button>
-              )}
             </>
           ) : jobError ? (
             <div className={s.jobErr}>
@@ -1615,17 +1607,8 @@ export default function CullingReview({ jobId, jobName, onBack }) {
       {view.length > 0 && (
         <div className={s.bottomBar}>
           <span className={s.bbLeft}>
-            Showing 1–{visibleView.length.toLocaleString()} of {view.length.toLocaleString()}
+            {view.length.toLocaleString()} photo{view.length === 1 ? "" : "s"}
           </span>
-          <div className={s.bbDensity}>
-            {[72, 144, 288].map((n) => (
-              <button key={n}
-                className={`${s.bbDensityBtn} ${pageSize === n ? s.bbDensityOn : ""}`}
-                onClick={() => setPageSize(n)}>
-                {n}
-              </button>
-            ))}
-          </div>
           <div className={s.bbRight}>
             <div className={s.zoom}>
               <button onClick={() => setZoom((z) => Math.max(1, z - 1))} disabled={zoom <= 1}>−</button>
