@@ -292,7 +292,20 @@ def cull_job(job: Job, delivery_cap: Optional[int] = None, progress_cb=None,
     if progress_cb:
         progress_cb("cull", int(total * 0.88), total, "Identifying key moments")
     from .moments import classify_moments, moment_weight, is_must_keep
-    moments = classify_moments([f.preview_path for f in job.frames], signals)
+    # This is a real CLIP-style classifier run over every photo in batches — measured on
+    # a 1,781-photo job, it held the bar parked at this ONE checkpoint (no visible
+    # movement) for a real, non-trivial amount of wall time with nothing reported in
+    # between, indistinguishable on screen from being hung. `moment_progress_cb` reports
+    # per-batch progress as it happens; `done`/`total` stay pinned to this checkpoint
+    # (so the overall bar doesn't jump backward or skip ahead of neighbouring stages) —
+    # only the message updates, giving real proof of movement during the wait.
+    _moment_done = int(total * 0.88)
+    def _moment_progress(batch_i: int, n_batches: int) -> None:
+        if progress_cb:
+            progress_cb("cull", _moment_done, total,
+                       f"Identifying key moments (batch {batch_i}/{n_batches})")
+    moments = classify_moments([f.preview_path for f in job.frames], signals,
+                               progress_cb=_moment_progress)
     for i in range(total):
         signals[i].moment = moments[i].moment
         signals[i].moment_conf = moments[i].confidence
