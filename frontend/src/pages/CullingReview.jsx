@@ -469,16 +469,15 @@ export default function CullingReview({ jobId, jobName, onBack }) {
     return c;
   }, [dirFrames]);
 
-  // ── Catalog Culling: real Smart Groups, from the classification pipeline ──────────
-  // A job counts as "Catalog Culling" when it was imported from a Lightroom catalog —
-  // the one piece of state that already distinguishes the two workflows, so no new
-  // mode flag is invented. Folder Culling gets the directory tree as its primary
-  // organisation; Catalog Culling additionally gets Smart Groups from the AI
-  // classification manifest — never a hardcoded taxonomy copy.
-  const isCatalogMode = !!catalogPath;
-
+  // Smart Groups / AI classification — available for ANY job, catalog or plain folder.
+  // This used to be gated on isCatalogMode ("Catalog Culling additionally gets Smart
+  // Groups"), but that was a UI-only restriction with no backend basis: /jobs/{id}/
+  // classify runs on job.frames + preview_path, which every job has, catalog-sourced
+  // or not — it never reads catalog_path. That gate just hid the whole feature (Smart
+  // Groups, search, per-photo category chips, "Run AI classification") from every
+  // folder-imported job, with no visible reason and no way to discover it existed.
   useEffect(() => {
-    if (!isCatalogMode || !jobId) return;
+    if (!jobId) return;
     let cancelled = false;
     let timer = null;
     const poll = async () => {
@@ -496,7 +495,7 @@ export default function CullingReview({ jobId, jobName, onBack }) {
     };
     poll();
     return () => { cancelled = true; if (timer) clearTimeout(timer); };
-  }, [isCatalogMode, jobId]);
+  }, [jobId]);
 
   // Smart search (spec section 9) — debounced so typing "bride haldi candid" doesn't
   // fire a request per keystroke. An empty query clears the filter rather than matching
@@ -1204,8 +1203,9 @@ export default function CullingReview({ jobId, jobName, onBack }) {
           {/* SMART GROUPS — real output of the AI classification pipeline, never a
               pre-rendered taxonomy. Visually distinct from FOLDERS below: a small
               accent dot instead of a folder glyph, so "the AI thinks this is a bride
-              portrait" reads as categorically different from "this file lives here". */}
-          {isCatalogMode && (
+              portrait" reads as categorically different from "this file lives here".
+              Available for any job — folder-imported or catalog-sourced. */}
+          {!!jobId && (
             <div className={s.groupSection}>
               {/* Smart search (spec section 9) — an attribute filter over the same
                   manifest Smart Groups reads, so it composes with the status/group
@@ -1515,7 +1515,7 @@ export default function CullingReview({ jobId, jobName, onBack }) {
                 {curFrame.confidence != null &&
                   <><dt>Edit model confidence</dt><dd>{Math.round(curFrame.confidence * 100)}%</dd></>}
               </dl>
-              {isCatalogMode && (
+              {!!jobId && (
                 <CategoryChips jobId={jobId} basename={curFrame.basename}
                   catData={catData} setCatData={setCatData} groupMeta={groupMeta} />
               )}
