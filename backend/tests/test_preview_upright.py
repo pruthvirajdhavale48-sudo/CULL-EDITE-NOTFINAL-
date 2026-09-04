@@ -67,9 +67,50 @@ def test_fast_thumbnails_are_uprighted_too():
 
 
 def test_clustering_fingerprints_run_in_parallel():
-    """37 ms/photo x 7,629 = ~4.7 min parked on 'Clustering lighting sessions' at 100%."""
+    """37 ms/photo x 7,629 = ~4.7 min parked on 'Clustering lighting sessions' at 100%.
+
+    Fixed further: fingerprints now stream through as_completed() so progress_cb can
+    report incrementally (not just once, before the scan starts); alignment is by
+    frame identity (`id(f)`), not completion order, so it survives that reordering.
+    """
     import inspect
     from app.ingest import clustering
     src = inspect.getsource(clustering.cluster_frames)
     assert "ThreadPoolExecutor" in src
-    assert "zip(ordered, vals)" in src, "results must stay aligned to frame order"
+    assert "fps[id(f)]" in src, "results must stay aligned to frame identity"
+    assert "progress_cb" in src, "must be able to report progress during the scan"
+
+
+def test_clustering_reuses_the_tuned_ingest_worker_count():
+    """clustering.py used to duplicate service.py's worker-count formula with a stale,
+    smaller fallback (capped at 8) — so when ingest's WORKERS was tuned up (20), the
+    clustering fingerprint scan silently kept using the old cap. Must import the same
+    WORKERS constant, not recompute its own copy."""
+    import inspect
+    from app.ingest import clustering
+    src = inspect.getsource(clustering.cluster_frames)
+    assert "from .service import WORKERS" in src
+    assert "min(8, max(2," not in src, "must not keep its own stale worker-count formula"
+
+
+def test_cluster_frames_reports_progress_during_the_scan(monkeypatch, tmp_path):
+    """A progress_cb must fire more than once across a scan, not just once up front —
+    that single up-front call is what left the bar parked at 100% for a full minute."""
+    from app.config import ClusterConfig
+    from app.ingest import clustering
+    from app.ingest.job_model import Frame
+
+    def fake_fingerprint(path):
+        return [1.0] * 24
+
+    monkeypatch.setattr(clustering, "lighting_fingerprint", fake_fingerprint)
+
+    frames = [
+        Frame(raw_path=f"/x/{i}.dng", basename=f"{i}.dng", preview_path=f"/x/{i}.jpg",
+              capture_epoch=float(i))
+        for i in range(120)
+    ]
+    calls = []
+    clustering.cluster_frames(frames, ClusterConfig(), progress_cb=lambda d, n: calls.append((d, n)))
+    assert len(calls) >= 2, "progress must update more than once across the scan"
+    assert calls[-1][0] == calls[-1][1] == 120, "must finish at done == total"

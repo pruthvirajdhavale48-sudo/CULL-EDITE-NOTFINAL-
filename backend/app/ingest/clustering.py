@@ -70,10 +70,12 @@ def _iso_stops(a: Optional[float], b: Optional[float]) -> float:
     return abs(math.log2(a / b))
 
 
-def cluster_frames(frames: List[Frame], cfg: ClusterConfig) -> int:
+def cluster_frames(frames: List[Frame], cfg: ClusterConfig, progress_cb=None) -> int:
     """Assign `cluster_id` to each frame in-place. Returns number of clusters.
 
     Frames are processed in capture-time order (falling back to filename order).
+    `progress_cb(done, total)`, when given, is called periodically DURING the
+    fingerprint scan — the phase that actually takes time on a big shoot.
     """
     if not frames:
         return 0
@@ -86,17 +88,32 @@ def cluster_frames(frames: List[Frame], cfg: ClusterConfig) -> int:
 
     # Precompute fingerprints (may be None if imaging unavailable).
     #
-    # This opens EVERY preview — measured 37 ms each, so 7,629 photos sat for ~4.7 minutes
-    # on "Clustering lighting sessions" with the bar parked at 100% and no progress. The
-    # fingerprints are independent, so they map across threads; order is preserved because
-    # results are keyed by frame identity, not completion order.
+    # This opens EVERY preview — measured 22-37 ms each, so a 6,640-photo shoot spent up
+    # to a minute on "Clustering lighting sessions" with the bar parked at 100% and NO
+    # progress report during that minute — this function took no progress_cb at all, so
+    # there was nothing to report even though this comment already named the problem.
+    # Fixed both halves: `progress_cb` now fires roughly every 200 completions (not
+    # after every one — at these per-file costs that would make callback overhead the
+    # new bottleneck), and the worker count reuses the SAME tuned value ingest itself
+    # uses for exiftool, imported lazily to avoid a circular import at module load —
+    # this used to fall back to its own separate, smaller default (capped at 8) that
+    # never picked up that tuning. The fingerprints are independent, so they map across
+    # threads in any completion order; order is preserved because results are keyed by
+    # frame identity, never by completion order.
     if len(ordered) > 64:
-        from concurrent.futures import ThreadPoolExecutor
-        workers = int(os.environ.get("CULLEDIT_INGEST_WORKERS",
-                                     min(8, max(2, (os.cpu_count() or 4)))))
-        with ThreadPoolExecutor(max_workers=workers) as ex:
-            vals = list(ex.map(lambda f: lighting_fingerprint(f.preview_path), ordered))
-        fps = {id(f): v for f, v in zip(ordered, vals)}
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        from .service import WORKERS
+        fps = {}
+        done = 0
+        report_every = max(50, len(ordered) // 20)   # ~20 updates across the whole scan
+        with ThreadPoolExecutor(max_workers=WORKERS) as ex:
+            futs = {ex.submit(lighting_fingerprint, f.preview_path): f for f in ordered}
+            for fut in as_completed(futs):
+                f = futs[fut]
+                fps[id(f)] = fut.result()
+                done += 1
+                if progress_cb and (done % report_every == 0 or done == len(ordered)):
+                    progress_cb(done, len(ordered))
     else:
         fps = {id(f): lighting_fingerprint(f.preview_path) for f in ordered}
 

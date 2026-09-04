@@ -435,8 +435,9 @@ def _ingest_smart_previews(job: Job, progress_cb=None) -> Job:
         return job
 
     if progress_cb:
-        progress_cb("cluster", total, total, "Clustering lighting sessions")
-    n_clusters = cluster_frames(job.frames, SETTINGS.cluster)
+        progress_cb("cluster", 0, total, "Clustering lighting sessions")
+    cluster_cb = (lambda done, n: progress_cb("cluster", done, n, "Clustering lighting sessions")) if progress_cb else None
+    n_clusters = cluster_frames(job.frames, SETTINGS.cluster, progress_cb=cluster_cb)
     job.clusters = {"count": n_clusters, "smart_preview": True}
     job.state = JobState.INGESTED.value
     job.save()
@@ -592,8 +593,9 @@ def ingest_job(job: Job, extract_previews: bool = True, progress_cb=None) -> Job
         )
 
     if progress_cb:
-        progress_cb("cluster", total, total, "Clustering lighting sessions")
-    n_clusters = cluster_frames(job.frames, SETTINGS.cluster)
+        progress_cb("cluster", 0, total, "Clustering lighting sessions")
+    cluster_cb = (lambda done, n: progress_cb("cluster", done, n, "Clustering lighting sessions")) if progress_cb else None
+    n_clusters = cluster_frames(job.frames, SETTINGS.cluster, progress_cb=cluster_cb)
     job.clusters = {"count": n_clusters}
     job.state = JobState.INGESTED.value
     job.save()
