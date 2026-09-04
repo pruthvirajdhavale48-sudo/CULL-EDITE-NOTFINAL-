@@ -196,6 +196,16 @@ REGISTRY: Dict[str, ModelSpec] = {
 # --------------------------------------------------------------------------- #
 _lock = threading.Lock()
 _sessions: Dict[str, object] = {}
+# Models whose CoreML session loaded fine but then threw AT INFERENCE TIME — measured on a
+# real cull: DINOv2 (culling's per-frame grouping embedding) failed on literally every call,
+# ~15-20s per failure before the code's existing per-call try/except caught it and fell back
+# to "no embedding for this frame" — i.e. the whole job crawled at 15-20s/frame with a silent
+# and permanent quality loss (frames never grouped) on top. The EXISTING "CoreML fails ->
+# retry with CPU" logic in load_onnx() only runs once, AT LOAD TIME — a session that loads
+# successfully but errors on every run() call never hits it. Once a model name lands here, run_onnx()
+# skips CoreML on its next (and every later) reload, so the failure — and its cost — is paid
+# once per process, not once per frame.
+_cpu_only: set = set()
 _missing_warned: set[str] = set()
 
 # --------------------------------------------------------------------------- #
@@ -334,34 +344,72 @@ def load_onnx(name: str) -> Optional[object]:
 
         import onnxruntime as ort
         chain = providers.provider_chain_for_session()
+        if name in _cpu_only:
+            chain = [p for p in chain if p != "CoreMLExecutionProvider"]
 
         sealed = _sealed_path(name)
-        try:
+        def _try_load(providers_list):
             if sealed is not None:
-                # SEALED path: decrypt the .cev to memory and hand ORT the BYTES. The model
-                # is never on disk in plaintext, and the decrypted buffer is wiped the moment
-                # the session has parsed it (ORT copies the graph into its own memory).
                 vault = _get_vault()
                 if vault is None:
-                    _warn_once(name, "sealed asset present but no key/vault")
                     return None
                 with vault.open(name) as pt:
-                    sess = ort.InferenceSession(bytes(pt.data), providers=chain)
-                log.info("Loaded SEALED model '%s' (%s) from memory providers=%s",
-                         name, spec.purpose, sess.get_providers())
+                    return ort.InferenceSession(bytes(pt.data), providers=providers_list)
+            return ort.InferenceSession(str(path_for(name)), providers=providers_list)
+
+        try:
+            sess = _try_load(chain)
+            log.info("Loaded %s model '%s' (%s) providers=%s",
+                     "SEALED" if sealed else "ONNX", name, spec.purpose, sess.get_providers())
+        except Exception as e:
+            # If CoreML fails, retry with CPU only
+            if "CoreMLExecutionProvider" in chain:
+                log.warning("Model '%s' failed with CoreML (%s), retrying with CPU...", name, e)
+                try:
+                    cpu_chain = [p for p in chain if p != "CoreMLExecutionProvider"]
+                    sess = _try_load(cpu_chain)
+                    log.info("Loaded ONNX model '%s' (%s) providers=%s (CoreML fallback)",
+                             name, spec.purpose, sess.get_providers())
+                except Exception as e2:
+                    log.error("Failed to load model %s even with CPU fallback: %s", name, e2)
+                    return None
             else:
-                sess = ort.InferenceSession(str(path_for(name)), providers=chain)
-                log.info("Loaded ONNX model '%s' (%s) providers=%s",
-                         name, spec.purpose, sess.get_providers())
-        except Exception as e:  # unavailable key, bad blob, or corrupt model -> fall back
-            # Deliberately not logging the model path or the failure detail for sealed
-            # assets — spec #17 (never expose internal paths / why decryption failed).
-            log.error("Failed to load model %s%s", name,
-                      "" if sealed is not None else f" at {path_for(name)}: {e}")
-            return None
+                log.error("Failed to load model %s%s", name,
+                          "" if sealed is not None else f" at {path_for(name)}: {e}")
+                return None
 
         _sessions[name] = sess
         return sess
+
+
+def run_onnx(name: str, sess, feed: Dict[str, object]):
+    """Run an already-loaded ONNX session, downgrading that model to CPU-only — once, for
+    the rest of this process — if it throws at RUNTIME rather than at load.
+
+    load_onnx()'s own CoreML->CPU fallback only fires if the session fails to CONSTRUCT; a
+    session that constructs fine but errors on every actual `run()` call (measured on a
+    real cull: DINOv2's grouping embedding did exactly this, ~15-20s per failed call) sails
+    straight past that check and pays the full CoreML failure cost on every single frame,
+    forever, silently degraded to "no embedding" each time. This makes that a ONE-TIME cost:
+    the first failure evicts and reloads the session CPU-only, then retries.
+    """
+    try:
+        return sess.run(None, feed)
+    except Exception as e:
+        with _lock:
+            already_downgraded = name in _cpu_only
+            if not already_downgraded:
+                _cpu_only.add(name)
+                _sessions.pop(name, None)
+        if already_downgraded:
+            raise                                   # a real per-call failure, not a CoreML quirk
+        log.warning("Model '%s' failed at RUNTIME on %s (%s) — downgrading to CPU-only for "
+                   "the rest of this run so every remaining frame doesn't pay this cost",
+                   name, sess.get_providers()[0] if sess.get_providers() else "?", e)
+        cpu_sess = load_onnx(name)                  # reloads; _cpu_only now strips CoreML
+        if cpu_sess is None:
+            raise
+        return cpu_sess.run(None, feed)
 
 
 def load_insightface() -> Optional[object]:

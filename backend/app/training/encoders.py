@@ -83,7 +83,7 @@ def encode_with_name(image_path: str):
         if chw is None:
             return extract_features(image_path), "classical"
         try:
-            out = sess.run(None, {sess.get_inputs()[0].name: chw})[0]
+            out = model_zoo.run_onnx(name, sess, {sess.get_inputs()[0].name: chw})[0]
             return np.asarray(out, dtype=np.float32).reshape(-1), name
         except Exception as e:
             log.debug("%s encode failed (%s); falling back", name, e)
@@ -104,7 +104,7 @@ def encode(image_path: str) -> Optional[np.ndarray]:
         if chw is None:
             return extract_features(image_path)
         try:
-            out = sess.run(None, {sess.get_inputs()[0].name: chw})[0]
+            out = model_zoo.run_onnx(name, sess, {sess.get_inputs()[0].name: chw})[0]
             return np.asarray(out, dtype=np.float32).reshape(-1)
         except Exception as e:
             log.debug("%s encode failed (%s); falling back", name, e)
