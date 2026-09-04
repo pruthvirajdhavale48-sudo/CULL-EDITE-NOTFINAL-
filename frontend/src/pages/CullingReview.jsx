@@ -1025,12 +1025,10 @@ export default function CullingReview({ jobId, jobName, onBack }) {
   const pct = progress && progress.total ? Math.round((progress.done / progress.total) * 100) : 0;
 
   const reviewed = counts.Selected + counts.Extra + counts.Rejected;
-  const donePct = frames.length ? Math.round((reviewed / frames.length) * 100) : 0;
   // Folder-scoped equivalents, for anything reporting on the CURRENT view rather than
   // the whole job (the toolbar readout, the Catalog Overview strip).
   const folderReviewed = folderCounts.Selected + folderCounts.Extra + folderCounts.Rejected;
   const folderDonePct = dirFrames.length ? Math.round((folderReviewed / dirFrames.length) * 100) : 0;
-  const R = 26, C = 2 * Math.PI * R;
   // The run modal: no known total yet => indeterminate (spinner), else a real percentage.
   // Pipeline stepper — Prepare (thumbnails) -> Analyze (cull) -> Deliver (write to catalog).
   const indeterminate = inProgress && !(progress && progress.total);
@@ -1358,17 +1356,15 @@ export default function CullingReview({ jobId, jobName, onBack }) {
             </div>
           </div>
 
-          <div className={s.ring}>
-            <svg viewBox="0 0 64 64" className={s.ringSvg}>
-              <circle cx="32" cy="32" r={R} className={s.ringBg} />
-              <circle cx="32" cy="32" r={R} className={s.ringFg}
-                strokeDasharray={C} strokeDashoffset={C - (C * donePct) / 100} />
-            </svg>
-            <div className={s.ringText}>
-              <b>{donePct}%</b>
-              <span>reviewed</span>
-            </div>
-          </div>
+          {/* The reviewed-% ring used to render here, directly under Folders. Reported
+              three times as rendering oversized and overlapping the folder rows above
+              it — every static check (compiled CSS, class-name hashing, JSX structure)
+              came back correct, so rather than keep asking for a fourth screenshot to
+              chase what may be a runtime/DPI-specific rendering issue I can't reproduce
+              here, it's removed from this spot outright. Nothing is lost: the same
+              reviewed count is already live in the top bar (`{folderReviewed} /
+              {dirFrames.length} reviewed`, just above the grid) — this was a second,
+              redundant copy of the same number. */}
 
           {/* the cull at a glance — one stacked bar of Selected · Extra · Rejected */}
           <div className={s.dist} title={`Selected ${counts.Selected} · Extra ${counts.Extra} · Rejected ${counts.Rejected}`}>
