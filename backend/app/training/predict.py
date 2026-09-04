@@ -86,11 +86,29 @@ def _wb_x10_enabled() -> bool:
     return v in ("1", "true", "on", "yes")          # default OFF
 
 
+# --debug-wb (spec §2). No CLI in this class owns argv, so it is threaded as an env var —
+# tools/wb_debug.py (the actual --debug-wb entry point) sets this before importing anything
+# that reads it, and any other caller can set it directly for the same effect. Checked live
+# (not cached), so a script can flip it on/off per-image without reloading the predictor.
+def _wb_debug_enabled() -> bool:
+    return os.environ.get("CULLEDIT_WB_DEBUG", "").strip().lower() in ("1", "true", "on", "yes")
+
+
 def _wb_x10_path() -> Path:
     p = os.environ.get("CULLEDIT_WB_X10_PATH")
     if p:
         return Path(p)
     return Path(__file__).resolve().parents[2] / "models" / "wb_x10" / "model.pt"
+
+
+# Target spaces the resolver's decode logic (X10Model._decode_pred / wb_space.py) is
+# actually written to handle. Section 3 of the production-fix investigation: the
+# checkpoint's target_space must be read from ITS OWN saved config (never assumed), and
+# an unrecognised one must refuse to run rather than have `_decode_pred` silently treat
+# it as something it isn't. `X10Model._decode_pred` already branches on
+# `("mired", "mired_residual")` vs. everything else (kelvin_delta); those are the only
+# two branches that exist, so those are the only two families this may pass.
+KNOWN_WB_X10_TARGET_SPACES = ("kelvin_delta", "mired", "mired_residual")
 
 
 def _load_wb_x10():
@@ -105,8 +123,20 @@ def _load_wb_x10():
             return None
         from wb_x10.inference.predict import X10Predictor
         pred = X10Predictor.load(path)
+        ckpt_space = str(getattr(pred.model.cfg, "target_space", "") or "")
+        # FAIL LOUDLY on a target-space this build cannot decode (spec §3) — refuse to
+        # activate wb_x10 rather than let `_decode_pred` silently fall through to the
+        # kelvin_delta branch for a space it was never written to handle. This is an
+        # ERROR-level, unmistakable log, not the routine "no checkpoint" info line above
+        # — a mismatch here means the checkpoint and this code have drifted apart.
+        if ckpt_space not in KNOWN_WB_X10_TARGET_SPACES:
+            log.error("WB x10 REFUSING to activate: checkpoint target_space=%r is not one "
+                     "of %s — decoding it would silently misinterpret the model's output "
+                     "units. Staying on V4/V2 until this is resolved.",
+                     ckpt_space, KNOWN_WB_X10_TARGET_SPACES)
+            return None
         log.info("WB x10 active (%s, target_space=%s) — SLOW: two ViTs/frame",
-                 path, getattr(pred.model.cfg, "target_space", "?"))
+                 path, ckpt_space)
         return pred
     except Exception as e:                               # noqa: BLE001
         log.warning("WB x10 load failed (%s); staying on V4/V2", e)
@@ -121,6 +151,16 @@ class StylePrediction:
     confidence: float  # 0..1 from predictive variance
     source: str        # "onnx" | "ridge" | "none"
     develop: dict = None  # ALL sliders keyed by internal name (temp/tint = delta)
+    # PRODUCTION WB REGRESSION FIX (wb_x10 wild casts): whether `tint_delta` above is a
+    # DELTA to add to as-shot tint (the field's name, and every other producer's
+    # contract) or an ALREADY-ABSOLUTE final tint value. Before this field existed, the
+    # resolver decided this ENTIRELY from `learned_targets()` — a check that has zero
+    # knowledge of wb_x10 and only happened to come out right when an ONNX base model
+    # was also loaded. wb_x10's tint (see _maybe_wb_x10 below) IS absolute — confirmed
+    # by tracing wb_head.blend_with_camera, which blends the model's raw tint toward
+    # as_shot_tint in absolute LR-tint units, not delta units. Setting this explicitly
+    # makes that fact part of the data instead of an inferred side effect.
+    tint_is_absolute: bool = False
 
     def absolute_sliders(self) -> dict:
         """The non-WB/exposure sliders to write straight into XMP."""
@@ -391,13 +431,24 @@ class StylePredictor:
                       as_shot_temp: float, as_shot_tint: float, meta) -> StylePrediction:
         """Override temp/tint with wb_x10 (mired_residual) when active — takes precedence over V4.
         Everything else (confidence, exposure, other sliders) is untouched, so the resolver sees an
-        identical prediction except for the WB value. No-op unless CULLEDIT_WB_X10 is on."""
+        identical prediction except for the WB value. No-op unless CULLEDIT_WB_X10 is on.
+
+        SAFETY VALIDATION (spec §10) + explicit absolute-tint contract (spec §3/§9), added as part
+        of the production wild-white-balance-cast investigation: `res.tint` is a BLENDED ABSOLUTE
+        tint (confirmed by tracing wb_head.blend_with_camera — it interpolates toward as_shot_tint
+        in absolute units), never a delta, so it is marked as such via `tint_is_absolute` instead of
+        being silently reinterpreted downstream. A NaN/Inf/impossible value is rejected outright
+        (kept-prior-WB fallback, loudly logged) rather than clamped-and-trusted.
+        """
         if self._wb_x10 is None or not preview_path:
             return base
+        debug = _wb_debug_enabled()
         try:
             import cv2
             bgr = cv2.imread(str(preview_path))
             if bgr is None:
+                if debug:
+                    log.info("WB_DEBUG %s: wb_x10 skipped (preview unreadable)", preview_path)
                 return base
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
             camera = getattr(meta, "model", None) if meta is not None else None
@@ -406,12 +457,62 @@ class StylePredictor:
         except Exception as e:                           # noqa: BLE001 — never fail a job on WB
             log.debug("wb_x10 predict failed for %s (%s); keeping prior WB", preview_path, e)
             return base
+
+        # --- safety validation (spec §10): NaN/Inf/impossible values are REJECTED, never
+        # silently clamped-and-trusted. Physical bounds mirror wb_space.py's own KELVIN/TINT
+        # limits — the ONE place that owns model<->Lightroom unit conversion — so this check
+        # can never drift from what the model was actually trained to produce.
+        from wb_space import KELVIN_MIN, KELVIN_MAX, TINT_MIN, TINT_MAX
+        reason = None
+        if not np.isfinite(res.temp) or not np.isfinite(res.tint):
+            reason = f"non-finite prediction (temp={res.temp}, tint={res.tint})"
+        elif not (KELVIN_MIN <= res.temp <= KELVIN_MAX):
+            reason = f"temp {res.temp:.0f}K outside physical range [{KELVIN_MIN:.0f},{KELVIN_MAX:.0f}]"
+        elif not (TINT_MIN <= res.tint <= TINT_MAX):
+            reason = f"tint {res.tint:.1f} outside physical range [{TINT_MIN:.0f},{TINT_MAX:.0f}]"
+        if reason:
+            log.error("WB_FALLBACK_REASON wb_x10 rejected for %s: %s — keeping prior WB",
+                      preview_path, reason)
+            return base
+        # Large jumps from as-shot are FLAGGED (spec §10) but not auto-rejected — spec §16
+        # explicitly forbids destroying legitimate extreme lighting (sunset, tungsten,
+        # coloured stage light), which looks identical to a bad prediction from the delta
+        # alone. What distinguishes them is confidence, which blend_with_camera already used
+        # to pull an uncertain prediction back toward as-shot; a large jump AND low confidence
+        # both surviving to here is exactly the case worth a loud note.
+        jump_k = abs(res.temp - as_shot_temp)
+        jump_tint = abs(res.tint - as_shot_tint)
+        if (jump_k > 2000.0 or jump_tint > 60.0) and res.confidence < 0.5:
+            log.warning("WB_FALLBACK_REASON wb_x10 large low-confidence jump for %s: "
+                       "temp %+.0fK tint %+.1f at confidence %.2f — applying anyway (spec "
+                       "§16: could be real lighting), flagged for review",
+                       preview_path, res.temp - as_shot_temp, res.tint - as_shot_tint,
+                       res.confidence)
+
         base.temp_delta = float(res.temp - as_shot_temp)   # blended absolute -> delta the resolver wants
-        base.tint_delta = float(res.tint)
+        base.tint_delta = float(res.tint)                  # blended absolute — NOT a delta
+        base.tint_is_absolute = True                       # make the contract explicit (spec §3/§9)
         if base.develop is not None:
             base.develop["temp_delta"] = base.temp_delta
             base.develop["tint_delta"] = base.tint_delta
         base.source = "wb_x10" if base.source == "none" else f"{base.source}+x10"
+
+        if debug:
+            log.info(
+                "WB_DEBUG %s\n"
+                "  EXIF: as_shot_temp=%.0fK as_shot_tint=%.1f\n"
+                "  CHECKPOINT: path=%s target_space=%s\n"
+                "  MODEL: raw_temp_delta=%.1f raw_tint=%.1f confidence=%.3f blended=%s\n"
+                "  DECODING: target_space_source=checkpoint.cfg.target_space "
+                "tint_is_absolute=True tint_is_absolute_source=_maybe_wb_x10(explicit)\n"
+                "  RESOLUTION: base_kelvin_used=%.0fK base_kelvin_source=as_shot_temp_arg "
+                "delta_applied=%.1fK tint_source=wb_x10_blended_absolute\n"
+                "  RESULT: final_temp=%.0fK final_tint=%.1f",
+                preview_path, as_shot_temp, as_shot_tint, _wb_x10_path(),
+                getattr(self._wb_x10.model.cfg, "target_space", "?"),
+                res.temp_delta, res.tint, res.confidence, res.blended,
+                as_shot_temp, base.temp_delta, res.temp, res.tint,
+            )
         return base
 
     def _predict_onnx(self, preview_path: str, as_shot_temp: float,
