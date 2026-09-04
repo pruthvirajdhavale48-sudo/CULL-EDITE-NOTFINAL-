@@ -1192,13 +1192,27 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
                 # No learned opinion -> content-aware analysis stands alone.
                 dev[key] = _clamp(correction, -100.0, 100.0)
 
-        # Add resolved exposure and WB to develop (these are absolute values, not deltas)
+        # Add resolved exposure and WB to develop (these are absolute values, not deltas).
+        #
+        # REAL-PHOTO VALIDATION FIX (found running the 10-image wb_x10 diagnostic): this
+        # wrote keys 'temperature'/'tint', but develop_params.BY_NAME — the ONLY thing
+        # build_final_develop()'s plain pass-through branch consults to map an internal
+        # name to its crs:* XMP attribute — registers WB under 'temp_delta'/'tint_delta'.
+        # 'exposure' happens to be registered under that exact name, so it DID reach XMP;
+        # 'temperature'/'tint' matched nothing, so BY_NAME.get() returned None and both
+        # were silently dropped. Every XMP-sidecar delivery (folder jobs, and any catalog
+        # job that fell back to sidecars) wrote the flat default Temperature=5500/Tint=+0
+        # regardless of what the resolver — V2, V4, or wb_x10 — actually computed; this
+        # is exactly the "silently replaces the true white balance" failure the resolver's
+        # own no-anchor comment above warns about, just reached from the writer side
+        # instead of the reader side. Catalog writes (catalog_write.py) were NOT affected
+        # — they read f.resolved_temp/resolved_tint directly, bypassing this dict.
         if f.resolved_exposure is not None:
             dev['exposure'] = float(f.resolved_exposure)
         if f.resolved_temp is not None:
-            dev['temperature'] = float(f.resolved_temp)
+            dev['temp_delta'] = float(f.resolved_temp)
         if f.resolved_tint is not None:
-            dev['tint'] = float(f.resolved_tint)
+            dev['tint_delta'] = float(f.resolved_tint)
 
         f.develop = {n: round(float(v), 2) for n, v in dev.items()}
         # stash intermediates + layer3 measurement for the debug pass

@@ -368,3 +368,88 @@ def test_residual_decode_sign_convention_matches_encode():
         temp_back, tint_back = space.decode(y, as_shot_k, as_shot_tint)
         assert temp_back[0] == pytest.approx(target_k, rel=1e-3)
         assert tint_back[0] == pytest.approx(20.0, abs=1e-3)
+
+
+# --------------------------------------------------------------------------------- #
+# Real-photo validation fix: resolve_job() wrote resolved WB into f.develop under
+# 'temperature'/'tint' — develop_params.BY_NAME only recognises 'temp_delta'/
+# 'tint_delta', so build_xmp() (which looks up by that registry) silently dropped both
+# and every XMP sidecar got the flat default Temperature=5500/Tint=+0 regardless of
+# what the resolver actually computed. 'exposure' used the right key and DID reach XMP
+# — which is exactly why this was invisible: every existing delivery test builds
+# f.develop by hand with the correct keys already, and every existing resolver test
+# never calls build_xmp to check what actually lands in the sidecar. This is the gap
+# between those two suites.
+# --------------------------------------------------------------------------------- #
+def test_resolved_wb_lands_in_develop_under_the_keys_xmp_actually_reads(monkeypatch, tmp_path):
+    from app.training.develop_params import BY_NAME
+
+    fake_predictor = _BatchAwarePredictor()
+    monkeypatch.setattr(resolver, "StylePredictor", lambda *a, **k: fake_predictor)
+    monkeypatch.setattr(resolver, "auto_tone", lambda *a, **k: {})
+    monkeypatch.setattr(resolver, "_ensure_wb_tags", lambda job: None)
+
+    class _L3:
+        temp_delta = tint_delta = 0.0
+        def as_debug(self):
+            return {}
+    monkeypatch.setattr(resolver.layer3, "refine", lambda *a, **k: _L3())
+
+    f = Frame(raw_path="/x/0.CR3", basename="0")
+    f.wb.temp_from_raw = 5000.0
+    f.wb.color_temp_as_shot = 5000.0
+    f.wb.tint_from_raw = 10.0
+    f.cluster_id = 0
+    f.preview_path = None
+    job = Job(id="develkeys", source_folder="/x", frames=[f])
+
+    resolver.resolve_job(job)
+
+    resolved = job.frames[0]
+    assert resolved.resolved_temp is not None and resolved.resolved_tint is not None
+    assert "temp_delta" in resolved.develop, (
+        "resolver must key the resolved Temperature as 'temp_delta' — the ONLY name "
+        "develop_params.BY_NAME (and therefore build_xmp) recognises")
+    assert "tint_delta" in resolved.develop
+    assert resolved.develop["temp_delta"] == pytest.approx(resolved.resolved_temp)
+    assert resolved.develop["tint_delta"] == pytest.approx(resolved.resolved_tint)
+    # And BY_NAME must actually be able to resolve them to their crs:* attribute —
+    # the assertion above alone can't catch a rename on BOTH sides at once.
+    assert BY_NAME["temp_delta"].crs == "Temperature"
+    assert BY_NAME["tint_delta"].crs == "Tint"
+
+
+def test_resolved_wb_actually_reaches_the_written_xmp(monkeypatch, tmp_path):
+    """End-to-end: resolver -> develop -> build_xmp, asserting the ACTUAL numeric
+    Temperature/Tint in the sidecar — not just that SOME value was written."""
+    from app.delivery.xmp import build_xmp
+
+    fake_predictor = _BatchAwarePredictor()
+    monkeypatch.setattr(resolver, "StylePredictor", lambda *a, **k: fake_predictor)
+    monkeypatch.setattr(resolver, "auto_tone", lambda *a, **k: {})
+    monkeypatch.setattr(resolver, "_ensure_wb_tags", lambda job: None)
+
+    class _L3:
+        temp_delta = tint_delta = 0.0
+        def as_debug(self):
+            return {}
+    monkeypatch.setattr(resolver.layer3, "refine", lambda *a, **k: _L3())
+
+    f = Frame(raw_path="/x/0.CR3", basename="0")
+    f.wb.temp_from_raw = 5000.0
+    f.wb.color_temp_as_shot = 5000.0
+    f.wb.tint_from_raw = 10.0
+    f.cluster_id = 0
+    f.preview_path = None
+    job = Job(id="devel2xmp", source_folder="/x", frames=[f])
+    resolver.resolve_job(job)
+
+    resolved = job.frames[0]
+    xmp = build_xmp(resolved)
+    expected_temp = int(round(resolved.resolved_temp))
+    expected_tint = int(round(resolved.resolved_tint))
+    assert f'crs:Temperature="{expected_temp}"' in xmp, (
+        f"XMP must carry the resolver's actual Temperature ({expected_temp}), "
+        f"not the flat default — got:\n{xmp}")
+    assert f'crs:Tint="{expected_tint:+d}"' in xmp
+    assert 'crs:Temperature="5500"' not in xmp or expected_temp == 5500
