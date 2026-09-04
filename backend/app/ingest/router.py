@@ -183,6 +183,14 @@ def api_get_job(job_id: str):
         "color_labels": job.color_labels,
         "frame_count": len(job.frames), "errors": job.errors,
         "progress": job.progress, "running": pipeline_runner.is_running(job.id),
+        # Same "was work in flight but nothing is alive to finish it" check the History
+        # tab already uses (api_list_jobs/api_list_runs) — this single-job endpoint just
+        # never surfaced it, so a job left mid-cluster/mid-cull by a backend restart had
+        # no signal the review screen could act on: not "created" (never re-kicked by
+        # the old ingest-start check), frame_count > 0 (so the "no frames yet" resume
+        # check missed it too) — permanently stuck with photos already loaded but no way
+        # to finish grouping/culling them.
+        "interrupted": (not pipeline_runner.is_running(job.id)) and job.state in _ACTIVE_STATES,
         "counts": job.clusters.get("cull_counts"),
         # Delivery-contract reminder surfaced to the UI (Module 1, rule 4).
         "delivery_note": (
