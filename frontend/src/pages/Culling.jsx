@@ -244,6 +244,35 @@ function ImportModal({ onClose, onDone }) {
       // loadCullSettings() in a useState initializer, which runs when it mounts —
       // right after this. Saving here is what carries the genre into the run.
       saveCullSettings({ ...loadCullSettings(), genre });
+
+      // Reuse an existing job on this EXACT folder instead of re-ingesting from
+      // scratch. Every "Start Culling" click created a brand new job unconditionally —
+      // reopening the app and picking the same folder again started a full re-ingest
+      // (reading previews for every RAW again) while an earlier job on that same
+      // folder might already be fully ingested, mid-cull, or even finished, silently
+      // wasting minutes and doubling CPU/disk load against whichever job WAS still
+      // running. Scoped to the single-folder case (no extra card folders) — the job
+      // list's summary doesn't carry `extra_folders`, so a multi-folder session can't
+      // be matched unambiguously and always gets a fresh job, same as before.
+      let reused = null;
+      if (!extraFolders.length) {
+        try {
+          const all = await api.listJobs();
+          const candidates = all.filter((j) =>
+            j.kind === "cull" && j.source_folder === folder && j.state !== "error");
+          candidates.sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || ""));
+          reused = candidates[0] || null;
+        } catch { /* listing failed — fall through to a fresh job, same as before */ }
+      }
+
+      if (reused) {
+        if (reused.frame_count === 0 || reused.interrupted) {
+          try { await api.resumeJob(reused.id); } catch { /* CullingReview's own poll retries this */ }
+        }
+        onDone({ id: reused.id, name: reused.name || sessionName });
+        return;
+      }
+
       const job = await api.createJob(sessionName, folder, deliveryCap,
         catalogPath || null, filters, "cull", null, null, extraFolders, labels);
       await api.startIngest(job.id);          // ingest only; review screen shows progress
