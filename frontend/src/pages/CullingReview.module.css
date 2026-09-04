@@ -961,6 +961,36 @@
 }
 .tile:hover .tileReason { opacity: 1; }
 
+/* Live grid progress — a slim, non-blocking strip pinned above the contact sheet so
+   progress is visible WHILE looking at the grid, not only in a modal that has to be
+   open. Real numbers only: progress.done/total, the same source the modal itself uses. */
+.gridProgress {
+  display: flex; align-items: center; gap: 10px; padding: 2px 2px 8px;
+}
+.gridProgressBar {
+  flex: 1; height: 4px; border-radius: 3px; background: var(--bg-sunken); overflow: hidden;
+}
+.gridProgressFill {
+  height: 100%; border-radius: 3px; background: var(--accent);
+  transition: width 0.3s var(--ease);
+}
+.gridProgressLabel {
+  flex-shrink: 0; font-size: 11px; color: var(--text-faint); font-variant-numeric: tabular-nums;
+}
+
+/* A tile the analysis pass has not swept over yet — dimmed and a small pulsing dot,
+   never a colour that could be mistaken for a verdict (verdict dots are top-right;
+   this sits top-left, and is never shown alongside a bucket colour — pending and
+   verdicted are mutually exclusive states). */
+.tilePending img { opacity: 0.38; filter: grayscale(0.4); }
+.tilePendingDot {
+  position: absolute; top: 7px; left: 7px; z-index: 3;
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--text-faint);
+  animation: tilePendingPulse 1.4s ease-in-out infinite;
+}
+@keyframes tilePendingPulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 0.9; } }
+
 /* ============================================================================
    FILES THAT COULD NOT BE READ
    ----------------------------------------------------------------------------

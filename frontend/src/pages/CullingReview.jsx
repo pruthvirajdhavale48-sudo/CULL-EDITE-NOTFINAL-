@@ -597,6 +597,16 @@ export default function CullingReview({ jobId, jobName, onBack }) {
     return c;
   }, [dirFrames]);
 
+  // Position of each frame in the job's OWN stored order (from `frames`, not the
+  // filtered/sorted `view`) — the backend analyzes frames in that same order, so this is
+  // what lets a grid tile show "the analysis pass has reached this one yet" honestly,
+  // regardless of what sort/filter the photographer currently has the grid set to.
+  const frameOrderIndex = useMemo(() => {
+    const m = new Map();
+    frames.forEach((f, i) => m.set(fid(f), i));
+    return m;
+  }, [frames]);
+
   const view = useMemo(() => {
     let base = filter === "All" ? dirFrames
       : filter === "Unreviewed" ? dirFrames.filter((f) => !f.bucket)
@@ -1441,13 +1451,30 @@ export default function CullingReview({ jobId, jobName, onBack }) {
               ))}
             </div>
           )}
-          {/* GRID — scan the whole shoot at once, mark straight from a tile */}
+          {/* GRID — scan the whole shoot at once, mark straight from a tile.
+              Live progress, IN the grid, not just in a modal that has to be open: a slim
+              bar plus which tiles the analysis pass has actually reached so far — built
+              from the real `progress.done` count against each frame's position in the
+              job's OWN stored order (frames array), which is the order the backend
+              analyzes in, independent of whatever sort the grid is currently showing. */}
+          {culling && progress?.total > 0 && (
+            <div className={s.gridProgress}>
+              <div className={s.gridProgressBar}>
+                <div className={s.gridProgressFill} style={{ width: `${pct}%` }} />
+              </div>
+              <span className={s.gridProgressLabel}>
+                {progress.message || "Analyzing"} — {progress.done.toLocaleString()} / {progress.total.toLocaleString()} ({pct}%)
+                {timing?.eta != null && pct < 100 ? ` · ${fmtDur(timing.eta)} left` : ""}
+              </span>
+            </div>
+          )}
           {view.length ? (
             <>
               <div className={s.gridWrap} style={{ "--cols": [2, 3, 4, 6, 8][zoom - 1] }}>
                 {visibleView.map((f) => (
                   <GridTile key={fid(f)} jobId={jobId} frame={f}
                     active={fid(f) === cur}
+                    pending={culling && (frameOrderIndex.get(fid(f)) ?? 0) >= (progress?.done ?? 0)}
                     onPick={() => setCur(fid(f))}
                     onView={() => setViewId(fid(f))}
                     onMark={(b) => markFrame(fid(f), b)} />
@@ -1720,22 +1747,27 @@ function CategoryChips({ jobId, basename, catData, setCatData, groupMeta }) {
 }
 
 /** Grid tile — scan the whole shoot at once and mark without leaving the grid. */
-function GridTile({ jobId, frame, active, onPick, onView, onMark }) {
+function GridTile({ jobId, frame, active, pending, onPick, onView, onMark }) {
   const [err, setErr] = useState(false);
   const b = frame.bucket;
   const bcls = b === "Selected" ? s.gSel : b === "Extra" ? s.gExt : b === "Rejected" ? s.gRej : "";
-  
+
   // Extract folder name from frame path for display
   const folderName = frame.raw_path ? frame.raw_path.split('/').slice(-2, -1)[0] : '';
-  
+
   return (
-    <div className={`${s.tile} ${bcls} ${active ? s.tileActive : ""}`}
+    <div className={`${s.tile} ${bcls} ${active ? s.tileActive : ""} ${pending ? s.tilePending : ""}`}
       onClick={onPick} onDoubleClick={onView}
-      title={frame.reason ? `${frame.bucket}: ${frame.reason}` : frame.basename}>
+      title={frame.reason ? `${frame.bucket}: ${frame.reason}`
+        : pending ? "Not analyzed yet" : frame.basename}>
     {err
       ? <div className={s.thumbPh}>{frame.basename}</div>
       : <img loading="lazy" src={api.framePreviewUrl(jobId, fid(frame), 300)}
           alt={frame.basename} onError={() => setErr(true)} />}
+      {/* A photo the analysis pass hasn't swept over yet — real, from progress.done
+          against this frame's position in the job's own stored order, not a guess at
+          which exact photo is "currently" being read. */}
+      {pending && <span className={s.tilePendingDot} title="Waiting to be analyzed" />}
       {/* Small circular status dot — the verdict edge glow (via --verdict on .tile)
           already carries the colour; this exists so the state reads even in a dense
           grid where the glow is only a couple of pixels wide. No letter: a colour and
