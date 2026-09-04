@@ -787,10 +787,17 @@ export default function CullingReview({ jobId, jobName, onBack }) {
   async function startAuto(opts = cullOpts, cap = deliveryCap) {
     setLastRun(null);
     setShowDone(false);
-    setMinimized(false);   // a fresh run opens the centered modal
+    setMinimized(false);
+    // The actual rendered progress UI is AnalysisProgressModal, gated on
+    // showAnalysisModal/analysisMinimized — not the legacy `minimized` flag above. Nothing
+    // ever opened it, so starting a cull showed no progress bar at all: the "Culling…"
+    // button changed label, and that was the only visible sign anything was happening.
+    setShowAnalysisModal(true);
+    setAnalysisMinimized(false);
     // optimistic reset so the user sees a fresh cull begin (not stale verdicts)
     setFrames((fs) => fs.map((f) => ({ ...f, bucket: null })));
     phaseRef.current = { stage: "cull", t0: Date.now(), done0: 0 };
+    setTiming(null);   // no ETA until the next poll tick has a real rate to compute it from
     try { await api.startCulling(jobId, cap ?? 0, opts); setRunning(true); wasRunning.current = true; } catch {}
   }
 
@@ -918,6 +925,30 @@ export default function CullingReview({ jobId, jobName, onBack }) {
           message: p.current_label || "",
           state: p.state,
         } : null);
+
+        // Estimated time remaining — phaseRef and the `timing` state both already existed
+        // (fed into the progress UI's "· Xm left" text) but nothing ever computed a value,
+        // so the ETA never appeared. A stage boundary (ingest -> cluster -> cull, or a
+        // stage that restarts on resume) resets the clock rather than averaging a rate
+        // across two different kinds of work — each stage gets its own fresh measurement.
+        if (p.stage && p.total) {
+          const ph = phaseRef.current;
+          if (ph.stage !== p.stage) {
+            phaseRef.current = { stage: p.stage, t0: Date.now(), done0: p.processed ?? 0 };
+            setTiming(null);          // no rate yet for the new stage
+          } else {
+            const elapsed = Date.now() - ph.t0;
+            const doneSince = (p.processed ?? 0) - ph.done0;
+            if (elapsed > 1500 && doneSince > 0) {
+              const rate = doneSince / elapsed;                    // items / ms
+              const remaining = Math.max(0, p.total - (p.processed ?? 0));
+              setTiming({ eta: Math.round(remaining / rate) });
+            }
+          }
+        } else {
+          setTiming(null);
+        }
+
         setRunning(Boolean(job.running));
         if (job.running) wasRunning.current = true;
         setJobError((job.errors && job.errors.length) ? job.errors.join("; ") : null);
@@ -947,6 +978,13 @@ export default function CullingReview({ jobId, jobName, onBack }) {
         if (!askedIngest && !job.running && (job.frame_count === 0 || job.interrupted)) {
           askedIngest = true;
           const kick = job.state === "created" ? api.startIngest(jobId) : api.resumeJob(jobId);
+          // This is the other real entry point into a running job besides the "Start
+          // Culling" button — an auto-resumed ingest needs the same progress modal a
+          // manually-started cull gets, or a reopened screen sits on a blank grid with
+          // no visible sign anything is happening.
+          setShowAnalysisModal(true);
+          setAnalysisMinimized(false);
+          phaseRef.current = { stage: "ingest", t0: Date.now(), done0: 0 };
           try { await kick; } catch (e) {
             setJobError(`Could not start preparing this folder: ${e.message || e}`);
           }
