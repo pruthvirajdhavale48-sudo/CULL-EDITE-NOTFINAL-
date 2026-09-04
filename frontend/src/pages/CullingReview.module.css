@@ -223,6 +223,17 @@
   line-height: 1; cursor: pointer; flex-shrink: 0;
 }
 .inspClose:hover { color: var(--text); }
+
+/* A real, larger look at the selected photo — the inspector used to be metadata text
+   only, with no way to actually see the photo without opening the full-screen viewer. */
+.inspPreview {
+  display: block; width: 100%; aspect-ratio: 3 / 2; border-radius: 12px; overflow: hidden;
+  padding: 0; border: 1px solid var(--border); background: #0a0a0c; cursor: zoom-in;
+  transition: border-color 0.14s var(--ease);
+}
+.inspPreview:hover { border-color: var(--accent); }
+.inspPreview img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
 .inspSection { display: flex; flex-direction: column; gap: 6px; }
 .inspList { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0; }
 .inspList dt { font-size: 11px; color: var(--text-faint); }

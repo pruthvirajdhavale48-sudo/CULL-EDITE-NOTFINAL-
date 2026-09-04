@@ -646,12 +646,22 @@ export default function CullingReview({ jobId, jobName, onBack }) {
   // fall back to a frame OUTSIDE the active filter — so Loupe showed a photo the tab you
   // just clicked does not contain. Snap the cursor into the view instead.
   const foundIndex = view.findIndex((f) => fid(f) === cur);
+  // curIndex still falls back to 0 — arrow-key navigation needs a valid starting point
+  // even with nothing explicitly selected yet. curFrame does NOT: it must be null
+  // whenever `cur` is null, or the inspector panel (rendered on `curFrame && ...`)
+  // can never actually close — see the effect below for why this used to be impossible.
   const curIndex = foundIndex >= 0 ? foundIndex : 0;
-  const curFrame = view[curIndex] || null;
+  const curFrame = cur != null ? (view[curIndex] || null) : null;
 
+  // Only re-snap `cur` when it pointed at a REAL selection that fell out of the current
+  // filter/view (comment above — the case this effect exists for). Firing on `cur ===
+  // null` too was the actual bug: clicking the inspector's × set cur to null, foundIndex
+  // came back -1 (null matches nothing), and this effect immediately selected frame 0
+  // again — "unable to close" the panel, reported directly. A deliberate close must stay
+  // closed.
   useEffect(() => {
-    if (view.length && foundIndex < 0) setCur(fid(view[0]));
-  }, [view, foundIndex]);
+    if (cur != null && view.length && foundIndex < 0) setCur(fid(view[0]));
+  }, [view, foundIndex, cur]);
 
   const go = useCallback((delta) => {
     if (!view.length) return;
@@ -790,10 +800,15 @@ export default function CullingReview({ jobId, jobName, onBack }) {
       else if (key === "x") mark("Rejected");
       else if (e.key === "ArrowRight") go(1);
       else if (e.key === "ArrowLeft") go(-1);
+      // Space opens the selected photo full-screen — the keyboard equivalent of double-
+      // clicking a tile (or its hover toolbar's zoom button), for anyone who never
+      // discovers that gesture on their own. preventDefault so the grid doesn't also
+      // page-scroll underneath the photo that just opened.
+      else if (e.key === " " && curFrame) { e.preventDefault(); setViewId(fid(curFrame)); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [mark, go, markAllInView, viewId, viewGo, markFrame]);
+  }, [mark, go, markAllInView, viewId, viewGo, markFrame, curFrame]);
 
   // cap: a number = exactly that many Selected; null/0 = no cap. 0 is sent explicitly
   // because the backend treats null as "fall back to the job's stored cap", which is
@@ -1519,6 +1534,15 @@ export default function CullingReview({ jobId, jobName, onBack }) {
               <span className={s.inspTitle}>{curFrame.basename}</span>
               <button className={s.inspClose} onClick={() => setCur(null)} title="Close">×</button>
             </div>
+
+            {/* A real, larger preview — the inspector used to be metadata text only, with
+                no way to actually SEE the photo without opening the full-screen viewer.
+                Click (or Space) opens that viewer; this is the "look at it right here"
+                middle ground. */}
+            <button className={s.inspPreview} onClick={() => setViewId(fid(curFrame))}
+              title="Open full screen (Space)">
+              <img src={api.framePreviewUrl(jobId, fid(curFrame), 640)} alt={curFrame.basename} />
+            </button>
 
             <div className={s.inspSection}>
               <div className={s.dirHeader}>Image</div>
