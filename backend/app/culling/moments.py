@@ -145,17 +145,40 @@ def _moment_batch(paths: List[str], batch: int = 32, progress_cb=None) -> Dict[s
     from PIL import Image
     out: Dict[str, Tuple[str, float]] = {}
     n_batches = max(1, (len(paths) + batch - 1) // batch)
-    for bi, s in enumerate(range(0, len(paths), batch), start=1):
+
+    # Image decode + CLIP preprocessing (resize/crop/normalize) is plain PIL/numpy work —
+    # it never touches the GPU/MPS device the model itself runs on, so doing it one image
+    # at a time left every batch waiting on serial disk-read + decode before the actual
+    # (fast) forward pass ever started. Measured live on a real 1,781-photo job: the
+    # model already correctly selects "mps" when available (this machine has it), yet the
+    # backend process sat at 400-590% CPU for the whole phase — exactly the signature of
+    # CPU-bound preprocessing dominating a GPU-bound model. Parallelized with threads (PIL
+    # decode releases the GIL for its C-level work), one pool reused across every batch
+    # rather than spun up 56 times. `ex.map` preserves input order, so `ims`/`keep` stay
+    # correctly paired with no risk from completion-order races.
+    _prep_workers = int(os.environ.get("CULLEDIT_MOMENT_PREP_WORKERS",
+                                       min(8, max(2, os.cpu_count() or 4))))
+
+    def _prep_one(p: str):
+        try:
+            return pre(Image.open(p).convert("RGB"))
+        except Exception:
+            return None
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=_prep_workers) as prep_pool:
+      for bi, s in enumerate(range(0, len(paths), batch), start=1):
         if progress_cb:
             progress_cb(bi, n_batches)
         chunk = paths[s:s + batch]
+        prepped = list(prep_pool.map(_prep_one, chunk))
         ims = []
         keep = []
-        for p in chunk:
-            try:
-                ims.append(pre(Image.open(p).convert("RGB")))
+        for p, im in zip(chunk, prepped):
+            if im is not None:
+                ims.append(im)
                 keep.append(p)
-            except Exception:
+            else:
                 out[p] = ("other", 0.0)
         if not ims:
             continue
