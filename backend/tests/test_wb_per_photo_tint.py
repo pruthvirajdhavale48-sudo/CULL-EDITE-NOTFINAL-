@@ -13,12 +13,15 @@ from app.wb import resolver
 
 
 class _Pred:
-    source, temp_delta, tint_delta, confidence, exposure = "ridge", 0.0, 0.0, 0.5, 0.0
+    source, temp_delta, tint_delta, confidence, exposure, exposure_delta = "ridge", 0.0, 0.0, 0.5, 0.0, 0.0
     def absolute_sliders(self):
         return {}
 
 
 class _Predictor:
+    def __init__(self):
+        from app.training.features import FeatureSchema
+        self.schema = FeatureSchema()
     def predict_from_preview(self, *a, **k):
         return _Pred()
     def learned_targets(self):
@@ -60,7 +63,7 @@ def test_tint_is_per_photo_not_constant(monkeypatch):
 
 class _PredBias:
     # A model that adds a large CONSTANT tint bias (the "everything -> 15" behaviour).
-    source, temp_delta, tint_delta, confidence, exposure = "ridge", 0.0, 13.0, 0.5, 0.0
+    source, temp_delta, tint_delta, confidence, exposure, exposure_delta = "ridge", 0.0, 13.0, 0.5, 0.0, 0.0
     def absolute_sliders(self):
         return {}
 

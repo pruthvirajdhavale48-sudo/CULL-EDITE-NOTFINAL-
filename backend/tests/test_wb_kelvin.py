@@ -212,19 +212,22 @@ def test_locked_manual_wb_is_detected():
 
 
 def test_measured_levels_supply_variation_not_the_level():
-    """The bug that turned photos GREEN and made two folders disagree.
+    """SUPERSEDED BEHAVIOUR — kept as the record of what changed, and why.
 
-    Canon's two readings are on different SCALES. On a real locked-WB shoot:
+    This used to assert that the camera's MEASURED reading supplies per-frame variation on a
+    locked-WB shoot (`base + (measured_i - median_measured)`). That is per-frame by
+    construction, and it is what made neighbouring photos of one light drift apart.
 
-        as-shot   5002 K  tint -3.4   (stdev 0   — the dial, no scene info)
-        measured  6373 K  tint -9.3   (stdev 628 — tracks the light)
+    The contract now (see tests/test_wb_scene_contract.py):
+      * the anchor is each photo's own As-Shot white balance;
+      * the correction is resolved ONCE per lighting scene;
+      * the measured reading is evidence for the scene, never a per-frame nudge.
 
-    That 1371 K / 6-point gap is the scale offset, not the light. Anchoring straight to the
-    measured values shifted the whole shoot green and warm — and because the anchor SWITCHES
-    per shoot, two folders came out systematically different.
-
-    So the LEVEL must come from as-shot and only the VARIATION from measured.
+    Measured on the photographer's wedding after the change: 0 K median drift within a scene,
+    108 K between different camera bodies under one light (was ~1,800 K).
     """
+    import statistics
+
     from app.ingest.job_model import Frame, Job, WBAsShot
     from app.wb.resolver import resolve_job
 
@@ -236,22 +239,22 @@ def test_measured_levels_supply_variation_not_the_level():
         # Locked manual Kelvin: as-shot is identical on every frame.
         f.wb = WBAsShot(temp_from_raw=5002.0, tint_from_raw=-3.4,
                         temp_measured_raw=mt, tint_measured_raw=mi)
-        f.cluster_id = i          # separate scenes, so smoothing can't hide the variation
+        f.cluster_id = i
         job.frames.append(f)
 
     resolve_job(job)
     temps = [f.resolved_temp for f in job.frames]
     tints_out = [f.resolved_tint for f in job.frames]
 
-    # The LEVEL is the photographer's dial, not Canon's measured scale.
+    # The LEVEL is still the photographer's dial, not Canon's measured scale.
     assert 4700 < statistics.median(temps) < 5300, \
         f"drifted to the measured scale: {statistics.median(temps):.0f} K"
     # ...and the tint is not dragged green.
     assert statistics.median(tints_out) > -6.0, \
         f"green cast: tint {statistics.median(tints_out):+.1f}"
-    # But the per-frame VARIATION from the measured reading survives.
-    assert statistics.pstdev(temps) > 50, "the scene-to-scene variation was flattened"
-
+    # THE CHANGE: the measured wobble must NOT move the frames apart any more.
+    assert statistics.pstdev(temps) <= 1.0, \
+        f"per-frame measured tracking is back: {temps}"
 
 def test_tint_anchor_is_never_silently_zero():
     """Regression: tint used to be hard-coded to 0.0 for every photo, because the Canon

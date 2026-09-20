@@ -96,24 +96,35 @@ def _hist(channel: np.ndarray, bins: int, lo: float, hi: float, prefix: str) -> 
     return h, [f"{prefix}_{i}" for i in range(bins)]
 
 
-def histogram_features(rgb01: np.ndarray, bins: int) -> NamedVec:
+def _hist_u8(channel: np.ndarray, bins: int, divisor: float, prefix: str) -> NamedVec:
+    # Count the 256 possible values once. Bin those values using the SAME float32
+    # division and NumPy edges as the full-image path, including the rightmost edge.
+    counts = np.bincount(channel.ravel(), minlength=256)
+    values = np.arange(256, dtype=np.float32) / divisor
+    h, _ = np.histogram(values, bins=bins, range=(0.0, 1.0), weights=counts)
+    h = h.astype(np.float32) / (channel.size + 1e-6)
+    return h, [f"{prefix}_{i}" for i in range(bins)]
+
+
+def histogram_features(rgb01: np.ndarray, bins: int, quantized: bool = False) -> NamedVec:
     vals: List[np.ndarray] = []
     names: List[str] = []
     rgb8 = (rgb01 * 255.0).astype(np.uint8)
-    hsv = cv2.cvtColor(rgb8, cv2.COLOR_RGB2HSV).astype(np.float32)
-    lab = cv2.cvtColor(rgb8, cv2.COLOR_RGB2LAB).astype(np.float32)
+    hsv = cv2.cvtColor(rgb8, cv2.COLOR_RGB2HSV)
+    lab = cv2.cvtColor(rgb8, cv2.COLOR_RGB2LAB)
 
     # RGB histograms in [0,1].
     for c, tag in enumerate("rgb"):
-        v, n = _hist(rgb01[..., c], bins, 0.0, 1.0, f"hist_{tag}")
+        v, n = (_hist_u8(rgb8[..., c], bins, 255.0, f"hist_{tag}") if quantized
+                else _hist(rgb01[..., c], bins, 0.0, 1.0, f"hist_{tag}"))
         vals.append(v); names += n
     # HSV: H in [0,180], S,V in [0,255].
     for c, (tag, hi) in enumerate([("h", 180.0), ("s", 255.0), ("v", 255.0)]):
-        v, n = _hist(hsv[..., c] / hi, bins, 0.0, 1.0, f"hist_hsv_{tag}")
+        v, n = _hist_u8(hsv[..., c], bins, hi, f"hist_hsv_{tag}")
         vals.append(v); names += n
     # LAB: all channels in [0,255] as OpenCV stores them.
     for c, tag in enumerate(["l", "a", "b"]):
-        v, n = _hist(lab[..., c] / 255.0, bins, 0.0, 1.0, f"hist_lab_{tag}")
+        v, n = _hist_u8(lab[..., c], bins, 255.0, f"hist_lab_{tag}")
         vals.append(v); names += n
 
     # Per-channel moments: mean, median, variance, std (spec lists variance AND std).
@@ -130,7 +141,7 @@ def histogram_features(rgb01: np.ndarray, bins: int) -> NamedVec:
     dyn = float(p99 - p1)
     hi_clip = float((lum > 0.98).mean())
     lo_clip = float((lum < 0.02).mean())
-    sat = float((hsv[..., 1] / 255.0).mean())            # mean HSV saturation
+    sat = float((hsv[..., 1].astype(np.float32) / 255.0).mean())            # mean HSV saturation
     # Hasler-Süsstrunk colorfulness (on 0..255).
     R, G, B = rgb8[..., 0].astype(np.float32), rgb8[..., 1].astype(np.float32), rgb8[..., 2].astype(np.float32)
     rg = R - G
@@ -287,7 +298,7 @@ class FeatureExtractor:
         if g.use_metadata:
             add(metadata_features(meta, self.cam_reg, self.lens_reg, self.cfg.include_lens))
         if g.use_histograms:
-            add(histogram_features(rgb01, self.cfg.hist_bins))
+            add(histogram_features(rgb01, self.cfg.hist_bins, quantized=np.asarray(rgb).dtype == np.uint8))
         if g.use_illuminant:
             add(illuminant_features(rgb01))
         if g.use_faces:

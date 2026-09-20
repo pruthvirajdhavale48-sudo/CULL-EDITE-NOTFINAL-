@@ -13,7 +13,7 @@ from app.wb import resolver
 class _FakePred:
     def __init__(self, source="ridge", td=-200.0, tid=3.0, conf=0.6):
         self.source, self.temp_delta, self.tint_delta, self.confidence = source, td, tid, conf
-        self.exposure = 0.0
+        self.exposure = self.exposure_delta = 0.0
     def absolute_sliders(self):
         return {}
 
@@ -21,6 +21,8 @@ class _FakePred:
 class _FakePredictor:
     def __init__(self, pred):
         self._p = pred
+        from app.training.features import FeatureSchema
+        self.schema = FeatureSchema()
     def predict_from_preview(self, *a, **k):
         return self._p
     def learned_targets(self):

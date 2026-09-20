@@ -216,6 +216,7 @@ def test_load_wb_x10_accepts_a_known_target_space(monkeypatch, tmp_path):
 
 class _RidgePred:
     source, temp_delta, tint_delta, confidence, exposure = "ridge", 0.0, 0.0, 0.5, 0.0
+    exposure_delta = 0.0
     develop = {}
     tint_is_absolute = False
     def absolute_sliders(self):
@@ -229,6 +230,7 @@ class _BatchAwarePredictor:
     def __init__(self):
         from app.training.features import FeatureSchema
         self.schema = FeatureSchema()
+        self._onnx = None
         self.maybe_v4_calls = []
         self.maybe_wb_x10_calls = []
 

@@ -13,16 +13,16 @@ router = APIRouter(prefix="/jobs", tags=["white-balance"])
 
 
 class ResolveWbBody(BaseModel):
-    # Independent warmth per scene, each -100 (cooler) .. +100 (warmer). 0 = neutral.
-    wb_warmth_indoor: Optional[float] = None
-    wb_warmth_outdoor: Optional[float] = None
-    # Global tint taste dial, -100 (green) .. +100 (magenta). 0 = measured neutral.
-    wb_tint: Optional[float] = None
     # Opt-in: nudge clearly-cast faces back to natural skin (bounded ±200 K / ±5 tint).
+    learned_scopes: Optional[dict[str, bool]] = None
     wb_skin: Optional[bool] = None
-    # Legacy single-slider form (mapped onto the two above by the resolver).
+    # Legacy single-slider form (mapped onto indoor/outdoor by the resolver).
     wb_warmth: Optional[float] = None
     wb_scene: Optional[str] = None
+    wb_warmth_indoor: Optional[float] = None
+    wb_warmth_outdoor: Optional[float] = None
+    wb_tint: Optional[float] = None
+    adaptive_tint: Optional[bool] = None
 
 
 @router.post("/{job_id}/resolve-wb")
@@ -32,7 +32,8 @@ def api_resolve_wb(job_id: str, body: ResolveWbBody = ResolveWbBody()):
     except FileNotFoundError:
         raise HTTPException(404, "job not found")
     opts = dict(job.options or {})
-    for k in ("wb_warmth_indoor", "wb_warmth_outdoor", "wb_tint", "wb_skin", "wb_warmth", "wb_scene"):
+    for k in ("learned_scopes", "wb_skin", "wb_warmth", "wb_scene", "wb_warmth_indoor",
+              "wb_warmth_outdoor", "wb_tint", "adaptive_tint"):
         v = getattr(body, k)
         if v is not None:
             opts[k] = v
@@ -44,6 +45,19 @@ def api_resolve_wb(job_id: str, body: ResolveWbBody = ResolveWbBody()):
     return {"id": job.id, "state": job.state, "tier_counts": tiers,
             "wb_skipped_no_anchor": (job.clusters or {}).get("wb_skipped_no_anchor", 0),
             "wb_warning": (job.clusters or {}).get("wb_warning")}
+
+
+@router.post("/{job_id}/start-wb")
+def api_start_wb(job_id: str, body: ResolveWbBody = ResolveWbBody()):
+    from ..pipeline_runner import start_wb
+    try:
+        Job.load(job_id)
+    except FileNotFoundError:
+        raise HTTPException(404, "job not found")
+    options = {k: getattr(body, k) for k in ("learned_scopes", "wb_skin", "wb_warmth", "wb_scene", "wb_warmth_indoor",
+              "wb_warmth_outdoor", "wb_tint", "adaptive_tint")
+               if getattr(body, k) is not None}
+    return {"id": job_id, "started": start_wb(job_id, options)}
 
 
 # --- Step 10: WB debug overlay --------------------------------------------------------
@@ -61,6 +75,11 @@ _WB_DEBUG_KEYS = (
     "wb_style_applied", "wb_style_temp_a", "wb_style_offset_k",
     "final_resolved_temp", "final_resolved_tint", "final_temp_delta_from_as_shot",
     "wb_skip_reason",
+    # Layer 3 per-photo pixel analysis
+    "layer3_method", "layer3_temp_delta", "layer3_tint_delta", "layer3_skin_fraction",
+    "layer3_before", "layer3_after",
+    "l3_temp_delta_clamped", "l3_tint_delta_clamped",
+    "l3_weight",
 )
 
 

@@ -132,6 +132,13 @@ def _flash_fired(exif: dict) -> bool:
 def classify_scene(exif: dict) -> tuple[str, float]:
     """(scene_key, confidence) for a frame, from its EXIF. See module docstring."""
     # 1) Flash wins outright — its own light dominates the exposure. (Beats tungsten etc.)
+    #
+    # `flash_dominant` is deliberately returned for EVERY flash-fired frame here,
+    # indoor or outdoor — this single function also feeds resolver.py's EXPOSURE logic
+    # (EV normalization reference, backlit detection, exposure model weighting), which
+    # must not change as part of a white-balance fix. The indoor-vs-outdoor-flash WB
+    # distinction (see wb_scene_prior_key_for_flash below) is applied ONLY at the
+    # white-balance prior lookup call site, never here.
     if _flash_fired(exif):
         return ("flash_dominant", 0.90)
 
@@ -156,6 +163,13 @@ def classify_scene(exif: dict) -> tuple[str, float]:
     if NIGHT_WARM and ev is not None and ev <= NIGHT_EV_MAX and k >= NIGHT_COOL_K:
         return ("tungsten_indoor", 0.7)
 
+    # 2c) WARM INDOOR GUARD — camera AWB neutralizes tungsten light to ~5100K.
+    #     For dark indoor (low EV) with neutral-ish Kelvin (4900-6200K), classify as tungsten.
+    #     This catches tungsten/warm LED venues that the camera's AWB neutralized.
+    if indoor and ev is not None and ev <= 7.5 and 4900.0 <= k <= 6200.0:
+        # Low EV + neutral Kelvin = tungsten/warm indoor that AWB neutralized
+        return ("tungsten_indoor", 0.7)
+
     # 3) Kelvin categories. HIGH confidence where the category is decisive; LOW in the
     #    ambiguous mixed zone. EV only nudges the indoor/outdoor split.
     if k < 2500.0:
@@ -163,22 +177,55 @@ def classify_scene(exif: dict) -> tuple[str, float]:
     if k < 2750.0:
         return ("candle_diya", 0.80)
     if k < 3100.0:
+        # String fairy lights typically 2000-3000K. Below 2750K caught above.
         return ("string_fairy_lights", 0.75)
-    if k < 3800.0:
+    if k < 3500.0:
+        # Tungsten/incandescent indoor lighting typically 2700-3500K.
         return ("tungsten_indoor", 1.00)         # decisively warm indoor
+    if k < 3800.0:
+        # Warm white LED / CFL that mimics tungsten
+        return ("tungsten_indoor", 0.95)         # warm indoor, slightly less certain
     if k < 4350.0:
         # Fluorescent (strong green) vs a mixed window+tungsten room — EXIF can't tell them
         # apart, so this is the genuinely ambiguous warm-neutral zone.
         return ("fluorescent", 0.50) if indoor else ("mixed_window_tungsten", 0.45)
-    if k < 4900.0:
+    if k < 4350.0:
         return ("cool_led_venue", 0.60)          # cool artificial venue light
     if k < 5100.0:
         return ("window_indoor", 0.50) if indoor else ("cool_led_venue", 0.50)
-    if k < 5900.0:
+    if k < 6200.0:
         # Daylight zone. Indoor-EV at this Kelvin means window light; otherwise open sky.
+        # But for DARK indoor (low EV), a neutral reading is likely tungsten neutralized by AWB.
+        if indoor and ev is not None and ev <= 7.5:
+            return ("tungsten_indoor", 0.7)
         return ("window_indoor", 0.85) if indoor else ("daylight_direct", 1.00)
-    if k < 6300.0:
+    if k < 6600.0:
         return ("overcast", 0.85)
-    if k < 6800.0:
-        return ("overcast", 0.60) if not outdoor else ("open_shade", 0.80)
-    return ("open_shade", 0.90)
+    if k < 7200.0:
+        return ("overcast", 0.75) if not outdoor else ("open_shade", 0.70)
+    return ("open_shade", 0.80)
+
+
+def wb_prior_scene_for(scene_key: str, confidence: float, exif: dict) -> tuple[str, float]:
+    """Remap `flash_dominant` to an outdoor scene, for the WHITE-BALANCE prior lookup ONLY.
+
+    `classify_scene` deliberately returns `flash_dominant` for every flash-fired frame,
+    indoor or outdoor alike, because it also feeds resolver.py's EXPOSURE logic (EV
+    normalization reference, backlit detection, exposure model weighting) which must not
+    change here. But `flash_dominant`'s WB band is the close-up INDOOR flash one (3400-
+    4200 K) — pulling an outdoor fill-flash frame (bright daylight, flash only filling
+    shadow) toward that warm indoor band would be exactly the "every flash photo becomes
+    indoor" mistake, the mirror of the old "every flash photo becomes daylight" one this
+    band was changed away from.
+
+    Call this ONLY at the white-balance prior lookup (resolver.py, right before
+    apply_scene_prior) — never at an exposure call site. EV_OUTDOOR_MIN is the same
+    decisive-outdoor bar `classify_scene` already uses for non-flash frames, so an
+    outdoor-flash frame gets the identical threshold, not a separately invented one.
+    """
+    if scene_key != "flash_dominant":
+        return scene_key, confidence
+    ev = _ev(exif)
+    if ev is not None and ev >= EV_OUTDOOR_MIN:
+        return ("daylight_direct", 0.85)
+    return scene_key, confidence

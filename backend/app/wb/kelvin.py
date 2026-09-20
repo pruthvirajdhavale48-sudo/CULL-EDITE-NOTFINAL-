@@ -184,6 +184,53 @@ def tint_bias(presets: Sequence[Tuple[float, float]], temp: float) -> float:
     return float(np.interp(mired, xs, ys))
 
 
+# --------------------------------------------------------------------------- trustworthiness
+# An as-shot neutral only tells us the light when the three channels actually DIFFER. Some
+# files carry a neutral of ~(1, 1, 1): the white balance is already applied to the pixels, so
+# there is no illuminant left to read. Measured over 1,729 Smart Previews across 28 catalogs:
+# every file whose channel spread was below 1.35 produced 2,165-2,260 K with the tint pinned at
+# -150, while the LOWEST spread among plausible readings was 1.426 — a clean gap. Affected
+# bodies in this photographer's work: Sony ILCE-7M4 and ILCE-7RM5, and the Canon EOS-1D X
+# (22-25 of every 40 photos in some shoots).
+#
+# A tint at Lightroom's own ±150 rail is the second signature: it is not a white balance anyone
+# chose, it is what a conversion produces when it has run out of range.
+MIN_NEUTRAL_SPREAD = 1.35
+TINT_RAIL = 150.0
+TINT_RAIL_EPS = 0.1
+
+
+def neutral_has_illuminant(neutral) -> bool:
+    """False when the file's neutral carries no light information (already white-balanced)."""
+    try:
+        vals = [abs(float(v)) for v in list(neutral)[:3]]
+    except (TypeError, ValueError):
+        return False
+    if len(vals) < 3 or min(vals) <= 0:
+        return False
+    return (max(vals) / min(vals)) >= MIN_NEUTRAL_SPREAD
+
+
+def temp_tint_trustworthy(temp, tint) -> bool:
+    """False for a reading at the tint rail, or a temperature outside Lightroom's range."""
+    if temp is None:
+        return False
+    try:
+        temp = float(temp)
+        tint = float(tint) if tint is not None else 0.0
+    except (TypeError, ValueError):
+        return False
+    if not (2000.0 <= temp <= 50000.0):
+        return False
+    # `uv_to_temp_tint` returns TEMP_MIN / TEMP_MAX with tint 0.0 when the chromaticity falls
+    # off the end of the Robertson table ("no solution", see its last line) — a sentinel, not a
+    # reading. Measured: 33 of 126 Sony ILCE-7RM5 frames in one wedding came back as exactly
+    # 25,000 K this way.
+    if temp <= TEMP_MIN + 1.0 or temp >= TEMP_MAX - 1.0:
+        return False
+    return abs(tint) < TINT_RAIL - TINT_RAIL_EPS
+
+
 def neutral_to_temp_tint(neutral_rgb: Sequence[float],
                          xyz_to_cam: Optional[np.ndarray] = None) -> Optional[Tuple[float, float]]:
     """The camera's as-shot (Temperature, Tint), from the neutral it was shot at.
@@ -195,6 +242,15 @@ def neutral_to_temp_tint(neutral_rgb: Sequence[float],
     """
     n = np.asarray(neutral_rgb, dtype=np.float64).reshape(-1)[:3]
     if n.size < 3 or not np.all(np.isfinite(n)) or np.any(n <= 0):
+        return None
+    # THE ONE GATE every anchor path goes through (preview_decode.as_shot_temp_tint,
+    # exif.dng_white_balance, exif.raw_white_balance, from_rggb_levels, the eyedropper).
+    # A neutral whose channels are near-equal is not a reading: the pixels are already
+    # white-balanced and the light is gone. Converting it produced ~2,200 K with the tint at
+    # the rail, and a wedding of Sony frames was anchored there (604 of 700 on one body).
+    # Guarding here rather than at each caller is deliberate — the Smart-Preview path was
+    # missed when only two of the five callers were guarded.
+    if not neutral_has_illuminant(n):
         return None
 
     try:
@@ -216,7 +272,12 @@ def neutral_to_temp_tint(neutral_rgb: Sequence[float],
     u, v = _xy_to_uv(x, y)
     if not (np.isfinite(u) and np.isfinite(v)):
         return None
-    return uv_to_temp_tint(u, v)
+    tt = uv_to_temp_tint(u, v)
+    # A result sitting on Lightroom's own tint rail is what a conversion returns when it has
+    # run out of range — not a white balance anyone shot. Unavailable beats a false number.
+    if tt is not None and not temp_tint_trustworthy(tt[0], tt[1]):
+        return None
+    return tt
 
 
 def from_rggb_levels(rggb: Sequence[float],

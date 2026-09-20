@@ -106,8 +106,11 @@ def test_training_derives_the_anchor_instead_of_assuming_5500():
     from app.training import admin_train
     src = inspect.getsource(admin_train._decode_samples)
     assert "_as_shot_anchor(sp)" in src
-    # the flat constant survives ONLY as a last-resort fallback
-    assert src.index("_as_shot_anchor(sp)") < src.index("as_shot_temp = NEUTRAL_TEMP")
+    # STRONGER than a last-resort fallback: there is no flat substitution left at all. A photo
+    # whose file carries no as-shot white balance is SKIPPED, because the target is
+    # `photographer_temp - anchor` and a substituted 5500 K teaches an offset nobody chose.
+    assert "as_shot_temp = NEUTRAL_TEMP" not in src
+    assert "skipped_no_anchor" in src
 
 
 def test_anchor_helper_is_defensive():

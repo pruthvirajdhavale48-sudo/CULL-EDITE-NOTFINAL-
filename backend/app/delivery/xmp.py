@@ -162,6 +162,9 @@ def build_final_develop(frame: Frame, preset: Optional[dict],
         final_crs = {}
         for int_name, value in (frame.develop or {}).items():
             param = BY_NAME.get(int_name)
+            # Backward compat: also accept old "exposure" key
+            if param is None and int_name == "exposure":
+                param = BY_NAME.get("exposure_delta")
             if param:
                 final_crs[param.crs] = value
         return final_crs
@@ -174,7 +177,7 @@ def build_xmp(frame: Frame, apply_groups=None, preset: Optional[dict] = None,
               mask_intensity: str = "medium",
               ai_deltas: Optional[Dict[str, float]] = None,
               ai_confidence: Optional[Dict[str, float]] = None,
-              labels: Optional[object] = None) -> str:
+              labels: Optional[object] = None, ai_profile: Optional[bool] = None) -> str:
     """Render a sidecar.
 
     apply_groups: UI groups to apply ("wb","exposure","tone","presence","color",
@@ -194,6 +197,17 @@ def build_xmp(frame: Frame, apply_groups=None, preset: Optional[dict] = None,
 
     # Build final develop settings
     final_develop = build_final_develop(frame, preset, ai_deltas, ai_confidence)
+
+    if ai_profile is False:
+        final_develop = {k: v for k, v in final_develop.items()
+                         if k in {"Temperature", "Tint", "Exposure2012"}}
+        # Keep the selected preset's look while allowing the independent WB/exposure tools.
+        for key, value in ((preset or {}).get("attrs") or {}).items():
+            if key in BY_CRS and key not in {"Temperature", "Tint", "Exposure2012"}:
+                try:
+                    final_develop[key] = float(value)
+                except (TypeError, ValueError):
+                    pass
 
     if preset:
         # --- FULL preset passthrough (everything except what we control) ---
@@ -237,16 +251,34 @@ def build_xmp(frame: Frame, apply_groups=None, preset: Optional[dict] = None,
     # would make Lightroom discard whichever one we did write.
     want_temp = slider_enabled(BY_NAME["temp_delta"], enabled)
     want_tint = slider_enabled(BY_NAME["tint_delta"], enabled)
-    if want_temp or want_tint:
-        lines.append('    crs:WhiteBalance="Custom"')          # INVARIANT 1
-        if want_temp:
-            lines.append(f'    crs:Temperature="{int(round(final_develop.get("Temperature", 5500)))}"')
-        if want_tint:
-            lines.append(f'    crs:Tint="{int(round(final_develop.get("Tint", 0))):+d}"')
+    temp = final_develop.get("Temperature", frame.resolved_temp)
+    tint = final_develop.get("Tint", frame.resolved_tint)
+    if (want_temp and temp is not None) or (want_tint and tint is not None):
+        lines.append('    crs:WhiteBalance="Custom"')
+        if want_temp and temp is not None:
+            lines.append(f'    crs:Temperature="{int(round(temp))}"')
+        if want_tint and tint is not None:
+            lines.append(f'    crs:Tint="{int(round(tint)):+d}"')
 
     # --- Exposure (AI residual, on top) ---
-    if slider_enabled(BY_NAME["exposure"], enabled):
+    if slider_enabled(BY_NAME["exposure_delta"], enabled):
         ev = final_develop.get("Exposure2012", 0.0)
+        # Same order as catalog writes: once the final tone exists, re-evaluate face +
+        # histogram, apply the small correction, then the final limits. Only for the
+        # trained exposure written as an absolute value (not a preset residual).
+        if (frame.resolved_exposure is not None and abs(float(ev) - float(frame.resolved_exposure)) < 1e-6
+                and (frame.layer3 or {}).get("exp_learned_direct")):
+            from .catalog_write import _refine_trained_exposure
+            preset_attrs = (preset or {}).get("attrs") or {}
+            tone = {}
+            for key in ("Highlights2012", "Shadows2012", "Whites2012", "Blacks2012", "Contrast2012"):
+                value = final_develop.get(key, preset_attrs.get(key))
+                try:
+                    tone[key] = float(value or 0.0)
+                except (TypeError, ValueError):
+                    tone[key] = 0.0
+            _refine_trained_exposure(frame, tone)
+            ev = frame.resolved_exposure
         lines.append(f'    crs:Exposure2012="{format_exposure(ev)}"')  # INVARIANT 2
 
     # --- Tone (AI residual) --- each slider gated on its own, so "keep the AI's
@@ -319,24 +351,39 @@ def write_sidecar(frame: Frame, out_dir: Optional[Path] = None, apply_groups=Non
                   mask_intensity: str = "medium",
                   ai_deltas: Optional[Dict[str, float]] = None,
                   ai_confidence: Optional[Dict[str, float]] = None,
-                  labels: Optional[object] = None) -> Path:
+                  labels: Optional[object] = None, ai_profile: Optional[bool] = None) -> Path:
     """Write one .xmp per RAW (same basename), then chmod 444. Returns its path."""
+    # Same last gate as the catalog writer (delivery/validate_settings.py): unsafe values are
+    # dropped so the slider keeps the preset's, and a wrong photo mapping writes nothing.
+    from . import validate_settings
+    if validate_settings.blocks_write(frame):
+        raise ValueError(f"refusing to write a sidecar for {getattr(frame, 'basename', '?')}: "
+                         + "; ".join(validate_settings.check_frame(frame)))
+    validate_settings.sanitise(frame)
     raw = Path(frame.raw_path)
     target_dir = out_dir or raw.parent
     target_dir.mkdir(parents=True, exist_ok=True)
     sidecar = target_dir / f"{raw.stem}.xmp"   # INVARIANT 4: same basename
 
-    if sidecar.exists():
-        os.chmod(sidecar, stat.S_IWUSR | stat.S_IRUSR)
-    sidecar.write_text(
-        build_xmp(frame, apply_groups=apply_groups, preset=preset,
+    # Replace atomically so interruption never truncates an existing sidecar.
+    import tempfile
+    content = build_xmp(frame, apply_groups=apply_groups, preset=preset,
                   straighten=straighten, color_profile=color_profile,
                   hide_history=hide_history, masking=masking, mask_intent=mask_intent,
                   mask_intensity=mask_intensity,
                   ai_deltas=ai_deltas, ai_confidence=ai_confidence,
-                  labels=labels),
-        encoding="utf-8")
+                  labels=labels, ai_profile=ai_profile)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target_dir,
+                                         prefix=f".{raw.stem}.", suffix=".tmp", delete=False) as out:
+            temporary = Path(out.name)
+            out.write(content)
+        os.chmod(temporary, stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+        os.replace(temporary, sidecar)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
-    os.chmod(sidecar, stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)  # INVARIANT 3
     frame.sidecar_path = str(sidecar)
     return sidecar

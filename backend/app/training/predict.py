@@ -147,7 +147,7 @@ def _load_wb_x10():
 class StylePrediction:
     temp_delta: float
     tint_delta: float
-    exposure: float
+    exposure_delta: float
     confidence: float  # 0..1 from predictive variance
     source: str        # "onnx" | "ridge" | "none"
     develop: dict = None  # ALL sliders keyed by internal name (temp/tint = delta)
@@ -166,7 +166,7 @@ class StylePrediction:
         """The non-WB/exposure sliders to write straight into XMP."""
         d = self.develop or {}
         return {n: v for n, v in d.items()
-                if n not in ("temp_delta", "tint_delta", "exposure")}
+                if n not in ("temp_delta", "tint_delta", "exposure_delta")}
 
 
 class StylePredictor:
@@ -180,8 +180,8 @@ class StylePredictor:
         self._learned: Optional[set] = None
         self._constants: dict = {}
         self._routes = self._load_routes()
-        self._v4 = _load_v4()          # None unless CULLEDIT_WB_V4 is on and a checkpoint exists
-        self._wb_x10 = _load_wb_x10()  # None unless CULLEDIT_WB_X10 is on and a checkpoint exists
+        self._v4 = None if {"temp_delta", "tint_delta"} <= self._routes.keys() else _load_v4()          # None unless CULLEDIT_WB_V4 is on and a checkpoint exists
+        self._wb_x10 = None if {"temp_delta", "tint_delta"} <= self._routes.keys() else _load_wb_x10()  # None unless CULLEDIT_WB_X10 is on and a checkpoint exists
 
     def _load_routes(self) -> dict:
         """Per-slider routing: {slider: (ridge, schema)} from a sibling manifest.
@@ -271,12 +271,31 @@ class StylePredictor:
             got = by_model[k]
             if got and slider in got:
                 develop[slider] = got[slider]
+        # A CONSTANT IS A FALLBACK, NOT AN OVERRIDE.
+        #
+        # These used to be written last and unconditionally, so they clobbered whatever a
+        # model had just predicted for the same slider. That silently defeated the Learner:
+        # pushing "Basic Settings" trains contrast/highlights/shadows/whites/blacks and
+        # routes them to the new model, and then every one of those five was overwritten by
+        # the constant on its way out. The push reported success, the panel said trained, and
+        # not one of the photographer's values reached the edit.
+        #
+        # A constant now yields to an EXPLICIT route only. That is deliberately narrow: the
+        # default source predicts these sliders too, so "any prediction wins" would have
+        # changed the shipped look for everyone (measured: blacks +70 -> +29, whites -38 ->
+        # -56) on a change nobody asked for. An explicit entry in `routing` is a statement
+        # that this slider is now served by a trained model -- which is precisely what a
+        # Learner push writes -- so that, and only that, overrides the recipe.
         for slider, value in (self._constants or {}).items():
-            develop[slider] = value
+            if slider not in self._routes:
+                develop[slider] = value
         return StylePrediction(
-            base.temp_delta, base.tint_delta,
-            develop.get("exposure", base.exposure), base.confidence,
-            base.source, develop)
+            develop.get("temp_delta", base.temp_delta),
+            develop.get("tint_delta", base.tint_delta),
+            develop.get("exposure_delta", base.exposure_delta), base.confidence,
+            (base.source if base.source != "none" else "routed") if any(by_model.values()) else base.source,
+            develop, tint_is_absolute=(False if "tint_delta" in self._routes and any(by_model.values())
+                                       else base.tint_is_absolute))
 
     @staticmethod
     def _schema_for(ridge) -> FeatureSchema:
@@ -334,7 +353,7 @@ class StylePredictor:
             # the targets we KNOW the model was trained to predict (WB + exposure).
             # Highlights/shadows/whites/blacks/contrast/etc. fall back to auto_tone
             # unless a future model proves it actually learned them.
-            learned = {"temp_delta", "tint_delta", "exposure"}
+            learned = {"temp_delta", "tint_delta", "exposure_delta"}
         # A routed slider is learned when the model SERVING it learned it — asking the
         # primary would report "not learned" for a slider the primary never owns, and
         # the resolver would fall back to auto-tone over a perfectly good prediction.
@@ -367,7 +386,7 @@ class StylePredictor:
             develop = {name: float(m[i]) for i, name in enumerate(TARGET_NAMES) if i < len(m)}
             return StylePrediction(
                 develop.get("temp_delta", 0.0), develop.get("tint_delta", 0.0),
-                develop.get("exposure", 0.0), conf, "ridge", develop)
+                develop.get("exposure_delta", develop.get("exposure", 0.0)), conf, "ridge", develop)
         # ONNX path requires the raw image; predict_from_preview handles that.
         return StylePrediction(0.0, 0.0, 0.0, 0.0, "none", {})
 
@@ -388,7 +407,7 @@ class StylePredictor:
             develop = {name: float(m[j]) for j, name in enumerate(TARGET_NAMES) if j < len(m)}
             results.append(StylePrediction(
                 develop.get("temp_delta", 0.0), develop.get("tint_delta", 0.0),
-                develop.get("exposure", 0.0), conf, "ridge", develop))
+                develop.get("exposure_delta", develop.get("exposure", 0.0)), conf, "ridge", develop))
         return results
 
     def predict_from_preview(self, preview_path: str,
@@ -406,9 +425,9 @@ class StylePredictor:
             feats = self.schema.extract(preview_path, meta)
             base = (self.predict_from_features(feats) if feats is not None
                     else StylePrediction(0.0, 0.0, 0.0, 0.0, "none"))
-        base = self._apply_routes(base, preview_path, meta)
         base = self._maybe_v4(base, preview_path, meta)
-        return self._maybe_wb_x10(base, preview_path, as_shot_temp, as_shot_tint, meta)
+        base = self._maybe_wb_x10(base, preview_path, as_shot_temp, as_shot_tint, meta)
+        return self._apply_routes(base, preview_path, meta)
 
     def _maybe_v4(self, base: StylePrediction, preview_path: str, meta) -> StylePrediction:
         """Override ONLY temp/tint with the V4 MLP when active. Confidence, exposure and all

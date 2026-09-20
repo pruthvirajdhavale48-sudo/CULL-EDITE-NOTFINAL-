@@ -19,6 +19,8 @@ The blend + clamp happens in resolver.py; this module only measures.
 from __future__ import annotations
 
 import logging
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -27,17 +29,17 @@ import numpy as np
 from PIL import Image
 
 from .. import model_zoo
+from .scene_classifier import classify_scene
 
 log = logging.getLogger("cullandedit.layer3")
 
-# Calibrated neutral skin locus in normalized RGB (r/(r+g+b), etc.). A typical
-# well-white-balanced Caucasian/medium skin sits slightly red-of-gray, warm.
-SKIN_LOCUS = np.array([0.375, 0.33, 0.295], dtype=np.float32)
+# Target skin locus for "sweet creamy warm" look — shifted warmer/more magenta than neutral.
+# Neutral: [0.375, 0.33, 0.295]. Creamy warm: more red, less blue, slight magenta bias.
+SKIN_LOCUS = np.array([0.395, 0.315, 0.290], dtype=np.float32)
 
-# Gains converting a chroma imbalance into slider units. Tuned so a strong cast
-# yields a few-hundred-Kelvin correction (kept well under the Layer-3 clamp).
+# Gains converting a chroma imbalance into slider units.
 TEMP_GAIN_K = 3500.0   # per unit (B-R) normalized imbalance
-TINT_GAIN = 120.0      # per unit (G - (R+B)/2) normalized imbalance
+TINT_GAIN = 140.0      # slightly higher for creamy magenta tint
 
 
 @dataclass
@@ -67,7 +69,52 @@ def _load_rgb(path: str, size: int = 256) -> Optional[np.ndarray]:
         return None
 
 
+# MEASURED BUG (real job, 12-frame sample of actual faced photos): BiSeNet returns a
+# valid, non-None, ALL-ZERO mask — not a failure — on a face that is small relative to
+# the frame (group/wide shots, the majority of a wedding shoot: 4 real detected faces at
+# ~0.5% area each, BiSeNet mask.mean() == 0.0 exactly). `if mask is None: use heuristic`
+# never catches this, because None is not what BiSeNet returned — so a real, populated
+# frame silently fell through to gray-world (whole-frame average, no skin protection at
+# all) on most group/wide/reception shots. The YCbCr heuristic on the SAME frame found a
+# real, plausible skin region. This constant is the floor below which BiSeNet's mask is
+# treated the same as a failure (try the heuristic as a second opinion), not evidence the
+# frame has no visible skin.
+_BISENET_MIN_USABLE_FRAC = 0.01
+
+
+_skin_masks = ContextVar("edit_skin_masks", default=None)
+
+
+@contextmanager
+def cached_skin_masks():
+    """Reuse identical segmentation within one edit, with bounded memory and no stale runs."""
+    token = _skin_masks.set({})
+    try:
+        yield
+    finally:
+        _skin_masks.reset(token)
+
+
 def _skin_mask_bisenet(path: str) -> Optional[np.ndarray]:
+    cache = _skin_masks.get()
+    if cache is None:
+        return _compute_skin_mask_bisenet(path)
+    try:
+        stat = Path(path).stat()
+        key = (path, stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        return _compute_skin_mask_bisenet(path)
+    if key not in cache:
+        mask = _compute_skin_mask_bisenet(path)
+        if mask is None:
+            return None
+        if len(cache) >= 256:
+            cache.pop(next(iter(cache)))
+        cache[key] = mask
+    return cache[key]
+
+
+def _compute_skin_mask_bisenet(path: str) -> Optional[np.ndarray]:
     sess = model_zoo.load_onnx("bisenet_parse")
     if sess is None:
         return None
@@ -87,23 +134,39 @@ def _skin_mask_bisenet(path: str) -> Optional[np.ndarray]:
 
 
 # --- Bounded skin-neutralization ------------------------------------------------
-# A SAFETY NET, not a per-photo corrector. Measured against the photographer's own
-# edits it does NOT improve accuracy (skin cast disagrees with a stylistic grade), so
-# it is opt-in. Its job is only to catch a face that is clearly BLUE or clearly ORANGE
-# at as-shot and nudge it back toward natural — bounded so it can never overshoot into
-# a cast of its own.
-#
-# Natural skin, at correct WB, keeps R > G > B with a moderate warmth. The blue/orange
-# balance is read as B/R; the green/magenta as G vs the mean of R and B. Both have a
-# DEADZONE (skin is allowed to be naturally warm) and a hard CAP.
-SKIN_BR_LOW = 0.45          # below this, skin is going orange -> cool it
-SKIN_BR_HIGH = 0.62         # above this, skin is going blue -> warm it
-SKIN_BR_DEAD = 0.06         # ignore small departures
-SKIN_GREEN_DEAD = 0.05      # ignore small green
-SKIN_TEMP_GAIN = 4000.0
-SKIN_TINT_GAIN = 250.0
-SKIN_MAX_TEMP = 200.0       # hard cap — refine, never rescue
-SKIN_MAX_TINT = 5.0
+# Target: "sweet creamy warm" — allow warmer skin, don't over-cool.
+# Shifted deadzone to permit more warmth (creamy), slightly magenta bias for tint.
+SKIN_BR_LOW = 0.38          # wider warm allowance — don't cool creamy skin
+SKIN_BR_HIGH = 0.65         # blue limit
+SKIN_BR_DEAD = 0.10         # wider deadzone — tolerate more natural warmth
+SKIN_GREEN_DEAD = 0.05      # slightly tighter on green
+SKIN_TEMP_GAIN = 5000.0     # stronger warming for blue skin
+SKIN_TINT_GAIN = 350.0      # stronger magenta correction for creamy look
+SKIN_MAX_TEMP = 400.0       # higher cap for strong warming
+SKIN_MAX_TINT = 12.0        # allow more magenta for creamy film look
+
+
+# --- Scene-aware fallback (when no skin detected) -------------------------------
+# Outdoor: slight warm preference (faces often backlit, skin in shadow)
+# Indoor: trust as-shot (don't force neutral gray)
+SCENE_WARMTH_BIAS = {
+    "daylight_direct": 80.0,      # +80K for outdoor backlit faces
+    "daylight_overcast": 60.0,
+    "open_shade": 100.0,          # shade often reads cool
+    "golden_hour": 0.0,           # already warm
+    "flash_dominant": 50.0,
+    "tungsten_indoor": 0.0,       # trust as-shot for indoor
+    "window_indoor": 0.0,
+    "fluorescent": 0.0,
+    "cool_led_venue": 0.0,
+    "string_fairy_lights": 0.0,
+    "candle_diya": 0.0,
+    "sodium_vapor_night": 0.0,
+    "mixed_window_tungsten": 0.0,
+    "warm_led_banquet": 0.0,
+    "stage_colored": 0.0,
+}
+DEFAULT_SCENE_BIAS = 30.0
 
 
 def _srgb_to_linear(px: np.ndarray) -> np.ndarray:
@@ -152,10 +215,7 @@ def skin_correction(preview_path: Optional[str]) -> tuple:
     rgb = _load_rgb(preview_path)
     if rgb is None:
         return 0.0, 0.0, 0.0
-    mask = _skin_mask_bisenet(preview_path)
-    if mask is None:
-        mask = _skin_mask_heuristic(rgb)
-    frac = float(mask.mean())
+    mask, frac = _best_skin_mask(preview_path, rgb)
     if frac < 0.01:
         return 0.0, 0.0, frac
     t, i = skin_neutralize(rgb, mask)
@@ -170,6 +230,23 @@ def _skin_mask_heuristic(rgb: np.ndarray) -> np.ndarray:
     cr = (r - y) * 0.713 + 0.5
     mask = (cr > 0.52) & (cr < 0.62) & (cb > 0.42) & (cb < 0.52) & (y > 0.2) & (y < 0.95)
     return mask
+
+
+def _best_skin_mask(preview_path: str, rgb: np.ndarray) -> tuple:
+    """(mask, skin_fraction) — BiSeNet when it finds a USABLE amount of skin, otherwise
+    the YCbCr heuristic. See `_BISENET_MIN_USABLE_FRAC`'s comment for the real bug this
+    fixes: BiSeNet returning a valid-but-empty mask (not None) on a small-in-frame face
+    used to be trusted as "no skin here", when the heuristic on the same frame found a
+    real one. Never silently returns nothing: the heuristic is itself the function's own
+    long-standing fallback for a no-BiSeNet frame, so trying it here carries no new risk.
+    """
+    bmask = _skin_mask_bisenet(preview_path)
+    if bmask is not None:
+        bfrac = float(bmask.mean())
+        if bfrac >= _BISENET_MIN_USABLE_FRAC:
+            return bmask, bfrac
+    hmask = _skin_mask_heuristic(rgb)
+    return hmask, float(hmask.mean())
 
 
 def _chroma(mean_rgb: np.ndarray) -> np.ndarray:
@@ -192,34 +269,71 @@ def _delta_from_imbalance(mean_rgb: np.ndarray, target: np.ndarray) -> tuple:
     return float(temp_delta), float(tint_delta)
 
 
-def refine(preview_path: Optional[str], has_face: bool) -> Layer3Result:
-    """Measure a Layer-3 WB correction from the preview. Never mutates inputs."""
+def refine(preview_path: Optional[str], has_face: bool, exif: dict = None) -> Layer3Result:
+    """Measure a Layer-3 WB correction from the preview. Never mutates inputs.
+
+    Strategy:
+    1. ALWAYS try skin detection first (BiSeNet if available, heuristic fallback)
+       - If skin found (>1% of frame), use skin_neutralize for creamy warm correction
+    2. If NO skin detected, classify scene from EXIF and apply scene-appropriate bias
+       - Outdoor: slight warm bias (faces often backlit/shadowed)
+       - Indoor: trust as-shot (don't force neutral)
+    3. Only use gray-world as absolute last resort (unknown scene, no skin)
+    """
     if not preview_path or not Path(preview_path).exists():
         return Layer3Result()
     rgb = _load_rgb(preview_path)
     if rgb is None:
         return Layer3Result()
 
-    # --- skin path ---
-    mask = _skin_mask_bisenet(preview_path)
-    if mask is None:
-        mask = _skin_mask_heuristic(rgb)
-    skin_frac = float(mask.mean())
+    # --- 1. ALWAYS try skin detection first (BiSeNet + heuristic fallback) ---
+    mask, skin_frac = _best_skin_mask(preview_path, rgb)
 
-    if has_face and skin_frac > 0.01:
+    if skin_frac > 0.01:
+        # Skin detected: use bounded skin neutralization toward creamy warm locus
         skin_pixels = rgb[mask]
         mean_rgb = skin_pixels.mean(axis=0)
-        temp_d, tint_d = _delta_from_imbalance(mean_rgb, SKIN_LOCUS)
+        temp_d, tint_d = skin_neutralize(rgb, mask)  # Uses SKIN_LOCUS + deadzones
         before = {"r": round(float(mean_rgb[0]), 4), "g": round(float(mean_rgb[1]), 4),
                   "b": round(float(mean_rgb[2]), 4)}
         return Layer3Result(temp_d, tint_d, "skin", skin_frac, before,
                             {"target_locus": SKIN_LOCUS.round(4).tolist()})
 
-    # --- gray-world fallback ---
+    # --- 2. NO SKIN: Classify scene from EXIF, apply scene-appropriate bias ---
+    scene_key = "unknown"
+    scene_conf = 0.0
+    if exif:
+        scene_key, scene_conf = classify_scene(exif)
+
+    # Get scene-appropriate warmth bias
+    bias_k = SCENE_WARMTH_BIAS.get(scene_key, DEFAULT_SCENE_BIAS)
+    bias_k = bias_k * scene_conf  # Scale by confidence
+
+    # Compute gray-world delta for tint only (temp handled by scene bias)
     mean_rgb = rgb.reshape(-1, 3).mean(axis=0)
     gray_target = np.array([1 / 3, 1 / 3, 1 / 3], dtype=np.float32)
-    temp_d, tint_d = _delta_from_imbalance(mean_rgb, gray_target)
+    _, tint_d = _delta_from_imbalance(mean_rgb, gray_target)
+
+    # Temp delta = scene bias (positive = warm up)
+    temp_d = bias_k
+
+    # For indoor scenes, also check if as-shot is extremely cool/blue
+    # If so, add a small warming correction even indoors
+    if bias_k == 0 and exif:
+        as_shot = exif.get("as_shot_temp_k", 0)
+        if as_shot and as_shot < 4000:  # Very cool as-shot
+            temp_d = 100.0  # Slight warm correction
+
+    # FALLBACK: If scene classification failed (unknown/low confidence),
+    # fall back to gray-world for temperature as well
+    if scene_key == "unknown" or scene_conf < 0.3:
+        temp_d, _ = _delta_from_imbalance(mean_rgb, gray_target)
+        method = "gray_world"
+    else:
+        method = f"scene_{scene_key}"
+
     before = {"r": round(float(mean_rgb[0]), 4), "g": round(float(mean_rgb[1]), 4),
               "b": round(float(mean_rgb[2]), 4)}
-    return Layer3Result(temp_d, tint_d, "gray_world", skin_frac, before,
-                        {"target": "neutral_gray"})
+    return Layer3Result(temp_d, tint_d, method, skin_frac, before,
+                        {"scene": scene_key, "confidence": round(scene_conf, 2),
+                         "bias_applied_k": round(bias_k, 1)})

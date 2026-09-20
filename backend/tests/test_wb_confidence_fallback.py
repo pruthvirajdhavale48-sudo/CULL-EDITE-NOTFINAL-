@@ -11,7 +11,7 @@ spec (0.0, 0.1, 0.5, 1.0) and the two clamp cases (delta > 500, delta < -500).
 """
 import math
 
-from app.wb.resolver import (CONF_HARD, CONF_SOFT, MAX_MODEL_DELTA_K,
+from app.wb.resolver import (CONF_HARD, CONF_SOFT,
                              _confidence_fallback)
 
 
@@ -53,14 +53,14 @@ def test_confidence_1_0_full_trust():
 def test_delta_above_500_is_clamped():
     # Even at full confidence, an extreme prediction is bounded before use.
     delta, factor, used, _ = _confidence_fallback(800.0, 1.0)
-    assert delta == MAX_MODEL_DELTA_K == 500.0
+    assert delta == 500.0
     assert factor == 1.0
     assert used is False
 
 
 def test_delta_below_minus_500_is_clamped():
     delta, factor, used, _ = _confidence_fallback(-800.0, 1.0)
-    assert delta == -MAX_MODEL_DELTA_K == -500.0
+    assert delta == -500.0
     assert used is False
 
 
@@ -83,12 +83,16 @@ from app.wb import resolver  # noqa: E402
 
 
 class _P:
-    source, temp_delta, tint_delta, confidence, exposure = "ridge", -300.0, 4.0, 0.002, 0.0
+    source, temp_delta, tint_delta, confidence, exposure_delta = "ridge", -300.0, 4.0, 0.002, 0.0
+    exposure = 0.0  # backward compat
     def absolute_sliders(self):
         return {}
 
 
 class _Predictor:
+    def __init__(self):
+        from app.training.features import FeatureSchema
+        self.schema = FeatureSchema()
     def predict_from_preview(self, *a, **k):
         return _P()
     def learned_targets(self):

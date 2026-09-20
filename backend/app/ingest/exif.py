@@ -24,6 +24,8 @@ log = logging.getLogger("cullandedit.exif")
 # The Canon WB tags live in MakerNotes, which are SLOW to parse on CR3. They are
 # only needed later (WB resolution), so we keep them out of the import hot path.
 _WB_TAGS = [
+    # The manufacturer, for the camera WB calibration (app/wb/camera_calibration.py).
+    "-Make",
     "-ColorTempAsShot",
     "-ColorTempMeasured",
     "-WB_RGGBLevelsAsShot",
@@ -32,19 +34,56 @@ _WB_TAGS = [
     # as-shot value is a constant that says nothing about the light.
     "-WB_RGGBLevelsMeasured",
 ] + [
-    # The camera's NEUTRAL WB presets. These are the calibration that cancels the tint
-    # error in our conversion: they carry no green/magenta shift by design, so whatever
-    # tint we compute for them is our own bias at that temperature (see kelvin.tint_bias).
-    # Canon spells them RGGB, Sony RGB — ask for both and use whichever the file has.
+    # The camera's NEUTRAL WB presets — the calibration that cancels our temperature and
+    # tint error (app/wb/camera_calibration.py, kelvin.tint_bias). Every manufacturer
+    # writes these under its own tag name AND its own channel order, so all the known
+    # spellings are requested and normalised on read:
+    #     Canon    WB_RGGBLevels* (RGGB) and WB_GRBGLevels* (GRBG)
+    #     Sony     WB_RGBLevels*  (RGB)
+    #     Nikon    WB_RBLevels*   (R,B with green implied) and WB_RGGBLevels*
+    #     Fujifilm WB_GRGBLevels* / WB_GRBLevels* (green first)
+    #     Olympus  WB_RBLevels*
+    #     Pentax   WB_RGGBLevels*
+    #     Sigma    WB_RGBLevels*
+    # Asking for a tag a body does not write costs nothing, so this list is a superset.
     f"-WB_{ch}Levels{preset}"
-    for ch in ("RGGB", "RGB")
-    for preset in ("Tungsten", "Daylight", "Cloudy", "Shade", "Flash")
+    for ch in ("RGGB", "RGB", "GRBG", "GRGB", "GRB", "RB")
+    for preset in ("Tungsten", "Incandescent", "Daylight", "Cloudy", "Shade", "Flash")
 ]
 
 # Names of the preset tags, in the order above.
+_WB_PRESET_CHANNELS = ("RGGB", "RGB", "GRBG", "GRGB", "GRB", "RB")
+_WB_PRESET_NAMES = ("Tungsten", "Incandescent", "Daylight", "Cloudy", "Shade", "Flash")
 _WB_PRESET_TAGS = [f"WB_{ch}Levels{p}"
-                   for ch in ("RGGB", "RGB")
-                   for p in ("Tungsten", "Daylight", "Cloudy", "Shade", "Flash")]
+                   for ch in _WB_PRESET_CHANNELS for p in _WB_PRESET_NAMES]
+
+
+def _levels_to_rggb(channels: str, vals: List[float]) -> Optional[List[float]]:
+    """Normalise one manufacturer's preset levels into [R, G, G, B].
+
+    The channel order lives in the TAG NAME, not in the values, so a Fujifilm GRGB list
+    read as if it were Canon RGGB would silently invert red and green and produce a
+    confident, completely wrong calibration. Green-only pairs (Nikon/Olympus `RB`) carry
+    red and blue with green implied at unity.
+    """
+    v = [float(x) for x in vals if x is not None]
+    if len(v) < 2:
+        return None
+    if channels == "RB":                       # R, B (green == 1)
+        return [v[0], 1.0, 1.0, v[1]]
+    if len(v) < 3:
+        return None
+    if channels == "RGGB":
+        return v[:4] if len(v) >= 4 else [v[0], v[1], v[1], v[2]]
+    if channels == "RGB":
+        return [v[0], v[1], v[1], v[2]]
+    if channels == "GRBG":                     # G, R, B, G
+        return [v[1], v[0], v[3] if len(v) >= 4 else v[0], v[2]]
+    if channels == "GRGB":                     # G, R, G, B
+        return [v[1], v[0], v[2], v[3]] if len(v) >= 4 else [v[1], v[0], v[0], v[2]]
+    if channels == "GRB":                      # G, R, B
+        return [v[1], v[0], v[0], v[2]]
+    return None
 # Fast tags — all in the main IFD, cheap to read even with -fast2.
 _FAST_TAGS = [
     "-ISO",
@@ -59,6 +98,13 @@ _FAST_TAGS = [
     "-SubSecDateTimeOriginal",
     "-Orientation#",  # numeric orientation
     "-FileName",
+    # Whether the flash actually fired. Cheap (it is a base EXIF field, no MakerNote
+    # parsing), and it is what `scene_classifier._flash_fired` reads: without it that
+    # function saw an absent key and returned False for every photo ever taken, so the
+    # `flash_dominant` scene could never be classified.
+    "-Flash",
+    # Preset baseline exposure (from XMP sidecar) — needed for exposure delta calculation
+    "-Exposure2012",
 ]
 _TAGS = _WB_TAGS + _FAST_TAGS  # full set (used when fast=False)
 
@@ -93,7 +139,8 @@ def _to_float(v) -> Optional[float]:
     if v is None:
         return None
     try:
-        return float(str(v).split()[0])
+        from .json_values import finite_json
+        return finite_json(float(str(v).split()[0]))
     except (ValueError, IndexError):
         return None
 
@@ -168,12 +215,41 @@ def read_wb_batch(raw_paths: List[Path]) -> Dict[str, dict]:
             # The camera's neutral WB presets — the calibration for our tint bias.
             "wb_presets": [lv for lv in
                            (_parse_rggb(rec.get(t)) for t in _WB_PRESET_TAGS) if lv],
+            # The same presets keyed by NAME. The temperature calibration needs to know
+            # which preset a set of levels belongs to, because that is what gives it a
+            # published nominal to compare against; the tint calibration does not, because
+            # every preset is neutral regardless of its temperature.
+            "wb_presets_named": _named_presets(rec),
+            "camera_make": rec.get("Make"),
         }
     return result
 
 
+def _named_presets(rec: dict) -> Dict[str, List[float]]:
+    """{preset name -> [R, G, G, B]} across every manufacturer spelling this file carries.
+
+    Tungsten and Incandescent are the same illuminant under two vendors' names, so they
+    collapse to one entry; the first spelling present wins.
+    """
+    out: Dict[str, List[float]] = {}
+    for ch in _WB_PRESET_CHANNELS:
+        for name in _WB_PRESET_NAMES:
+            vals = _parse_rggb(rec.get(f"WB_{ch}Levels{name}"))
+            if not vals:
+                continue
+            rggb = _levels_to_rggb(ch, vals)
+            if not rggb or min(rggb) <= 0:
+                continue
+            key = "Tungsten" if name == "Incandescent" else name
+            out.setdefault(key, rggb)
+    return out
+
+
 def build_frame(raw_path: Path, rec: dict) -> Frame:
     dt = rec.get("SubSecDateTimeOriginal") or rec.get("DateTimeOriginal")
+    # Preset baseline exposure (from XMP sidecar Exposure2012) — used as the starting
+    # point for exposure delta calculation: final = starting + predicted_delta
+    starting_exposure = _to_float(rec.get("Exposure2012"))
     frame = Frame(
         raw_path=str(raw_path.resolve()),
         basename=raw_path.stem,
@@ -184,6 +260,10 @@ def build_frame(raw_path: Path, rec: dict) -> Frame:
         camera=rec.get("Model"),
         capture_time=str(dt) if dt else None,
         capture_epoch=_parse_epoch(str(dt) if dt else None),
+        # Raw EXIF Flash value, passed through verbatim. exiftool -n yields the numeric
+        # bitmask (bit 0 = fired) and without -n a string like "Off, Did not fire";
+        # `_flash_fired` already handles bool / int / string, so no normalising here.
+        flash=rec.get("Flash"),
         # ALWAYS 1. `orientation` describes the space the pipeline works in, not the tag on
         # the RAW: previews are stood upright at extraction (see _fast_preview), so the
         # preview — and therefore any crop we measure on it — is already in Lightroom's
@@ -195,6 +275,7 @@ def build_frame(raw_path: Path, rec: dict) -> Frame:
             color_temp_measured=_to_float(rec.get("ColorTempMeasured")),
             rggb_levels_as_shot=_parse_rggb(rec.get("WB_RGGBLevelsAsShot")),
         ),
+        starting_exposure=starting_exposure,
     )
     return frame
 
@@ -206,7 +287,10 @@ PREVIEW_MAX_PX = int(os.environ.get("CULLEDIT_PREVIEW_PX", "1800"))
 
 def raw_white_balance(raw_path: Path,
                       measured_levels: Optional[List[float]] = None,
-                      wb_presets: Optional[List[List[float]]] = None) -> Optional[dict]:
+                      wb_presets: Optional[List[List[float]]] = None,
+                      named_presets: Optional[dict] = None,
+                      camera_make: Optional[str] = None,
+                      camera_model: Optional[str] = None) -> Optional[dict]:
     """(Temperature, Tint) computed from the RAW itself — as-shot, and measured.
 
     LibRaw hands us both halves of the problem: the neutral the camera shot at
@@ -224,16 +308,20 @@ def raw_white_balance(raw_path: Path,
     """
     try:
         import rawpy
+        from ..wb.camera_calibration import camera_wb_calibration
         from ..wb.kelvin import from_rggb_levels, tint_bias
     except ImportError:
         return None
     try:
         import numpy as np
-        with rawpy.imread(str(raw_path)) as raw:
-            wb = list(raw.camera_whitebalance)
-            mat = np.array(raw.rgb_xyz_matrix)[:3, :3]
+        try:
+            with rawpy.imread(str(raw_path)) as raw:
+                wb = list(raw.camera_whitebalance)
+                mat = np.array(raw.rgb_xyz_matrix)[:3, :3]
+        except Exception as exc:                     # noqa: BLE001 — LibRaw cannot open this file
+            return _wb_from_dng_tags(raw_path, exc)
         if not wb or len(wb) < 3 or wb[1] <= 0:
-            return None
+            return _wb_from_dng_tags(raw_path, "LibRaw reported no camera white balance")
 
         # Calibrate our own tint error against the camera's NEUTRAL WB presets. They carry
         # no green/magenta shift by design, so any tint we compute for them is our bias at
@@ -246,12 +334,46 @@ def raw_white_balance(raw_path: Path,
             if pt:
                 bias_pts.append(pt)
 
+        # Hard-coded camera calibration is DISABLED (2026-09): the trained WB model is the
+        # authority and learns each body's temperature/tint behaviour from the training data.
+        # We anchor on the RAW's own neutral, byte-identical to the Smart-Preview anchor the
+        # model was trained against (preview_decode.as_shot_temp_tint), so there is no
+        # camera-calibration layer fighting the learned prediction. Re-enable the old
+        # calibration with CULLEDIT_WB_CAMERA_CALIBRATION=1.
+        _CAM_CAL_ON = os.environ.get("CULLEDIT_WB_CAMERA_CALIBRATION") == "1"
+        cal = camera_wb_calibration(camera_make, camera_model, named_presets, mat) \
+            if _CAM_CAL_ON else None
+
         def _corrected(levels):
+            from ..wb.kelvin import neutral_has_illuminant, temp_tint_trustworthy
+            # The camera multipliers are a neutral: near-equal values mean the file is already
+            # white-balanced and carries no reading (kelvin.neutral_has_illuminant).
+            try:
+                lv = [float(x) for x in list(levels)[:4]]
+                neutral = [lv[1] / lv[0], 1.0, lv[1] / lv[2]] if lv[0] and lv[2] else None
+            except (TypeError, ValueError, IndexError, ZeroDivisionError):
+                neutral = None
+            if neutral is not None and not neutral_has_illuminant(neutral):
+                return None
             pt = from_rggb_levels(levels, mat)
             if not pt:
                 return None
             temp, tint = pt
-            return temp, tint - tint_bias(bias_pts, temp)
+            if not temp_tint_trustworthy(temp, tint):
+                return None
+            if _CAM_CAL_ON and cal is not None:
+                # Temperature is corrected by the camera calibration (camera_calibration.py).
+                # For TINT, subtract only a CONSERVATIVE fraction of the preset bias. Sony's
+                # preset bias reads +8..+22, but the photographic evidence shows Sony bodies
+                # already land correctly — subtracting the FULL bias overshoots past neutral
+                # into GREEN, which is exactly the reported "Sony photos are green" symptom.
+                # Scaling the bias down keeps our conversion's systematic magenta error in
+                # check without driving the as-shot tint negative.
+                tint_bias_strength = 0.45
+                return cal.correct(temp), tint - tint_bias(bias_pts, temp) * tint_bias_strength
+            # Default: the RAW's own neutral, unmodified — the as-shot anchor the trained
+            # model's deltas are added to (final = as_shot + trained_delta).
+            return temp, tint
 
         # camera_whitebalance is (R, G1, B, G2); kelvin wants RGGB order.
         g2 = wb[3] if len(wb) > 3 and wb[3] else wb[1]
@@ -271,50 +393,36 @@ def raw_white_balance(raw_path: Path,
         return None
 
 
-def dng_white_balance(dng_path: str) -> Optional[dict]:
-    """(Temperature, Tint) from a DNG's own tags — used for Smart Previews.
+def _wb_from_dng_tags(path: Path, why) -> Optional[dict]:
+    """The DNG's own AsShotNeutral + ColorMatrix, when LibRaw cannot open the file.
 
-    When the RAW originals are offline we edit from Smart Previews, and LibRaw cannot open
-    Adobe's lossy DNGs. But the tags we actually need are right there in the file:
-    `AsShotNeutral` (the neutral the camera shot at) and `ColorMatrix2` (Adobe's own sensor
-    matrix). Run through the same conversion as a RAW, they give white balance to the same
-    accuracy — held out against 200 of the photographer's edits, 189 K and tint within 5
-    of their choice 89% of the time.
+    LibRaw refuses Adobe's LOSSY DNGs — which is what a Smart Preview is — and on the newer
+    bodies that is every file: measured over 34 camera bodies in the photographer's catalogs,
+    LibRaw read nothing for 80/80 sampled Smart Previews on the Sony ILCE-7M4, ILCE-7RM5,
+    ILCE-7RM3A, ILCE-7CM2, ILCE-7RM4, ILME-FX3, Canon EOS R6 Mark II, EOS 5D Mark III/IV, and
+    most of them on the R5, R6, Nikon D850 and Z 6_2 — so an edit made from Smart Previews had
+    no white-balance anchor at all for those cameras.
 
-    Without this, an offline edit had NO white-balance anchor and fell back to a flat
-    5500 K / tint 0 on every photo — silently overwriting the real WB of the whole shoot.
+    The tags give the SAME number: on every body where both could be read, the two paths agreed
+    to 0 K and 0 tint (nothing differed by more than 300 K). This is also exactly what training
+    anchored on (preview_decode.as_shot_temp_tint), so inference and training stay identical.
     """
-    if not exiftool_available():
-        return None
-    try:
-        import numpy as np
-        from ..wb.kelvin import neutral_to_temp_tint
+    from .preview_decode import as_shot_temp_tint
+    tt = as_shot_temp_tint(str(path))                # fast path: tags read directly, no subprocess
+    if tt is None:
+        got = dng_white_balance(str(path))           # slower path: exiftool
+        if got:
+            log.debug("WB for %s came from DNG tags via exiftool (%s)", path.name, why)
+        return got
+    log.debug("WB for %s came from DNG tags (%s)", path.name, why)
+    return {"temp_from_raw": round(tt[0], 1), "tint_from_raw": round(tt[1], 1)}
 
-        out = subprocess.run(
-            [EXIFTOOL_BIN, "-j", "-n", "-AsShotNeutral", "-ColorMatrix2", str(dng_path)],
-            capture_output=True, text=True, check=False,
-        )
-        recs = json.loads(out.stdout) if out.stdout else []
-        if not recs:
-            return None
-        r = recs[0]
-        neutral = r.get("AsShotNeutral")
-        matrix = r.get("ColorMatrix2")
-        if not neutral:
-            return None
-        n = [float(x) for x in str(neutral).split()]
-        m = None
-        if matrix:
-            vals = [float(x) for x in str(matrix).split()]
-            if len(vals) >= 9:
-                m = np.array(vals[:9]).reshape(3, 3)
-        tt = neutral_to_temp_tint(n, m)
-        if not tt:
-            return None
-        return {"temp_from_raw": round(tt[0], 1), "tint_from_raw": round(tt[1], 1)}
-    except Exception as e:
-        log.debug("DNG WB failed for %s: %s", dng_path, e)
-        return None
+
+def dng_white_balance(dng_path: str) -> Optional[dict]:
+    """Use the same calibrated DNG anchor for import and model training."""
+    from .preview_decode import as_shot_temp_tint
+    tt = as_shot_temp_tint(str(dng_path))
+    return {"temp_from_raw": round(tt[0], 1), "tint_from_raw": round(tt[1], 1)} if tt else None
 
 
 def _fast_preview(raw_path: Path, dest_dir: Path) -> Optional[Path]:

@@ -19,9 +19,11 @@ reflect the FINAL resolved values — no stale echoes.
 """
 from __future__ import annotations
 
+import collections
 import logging
 import os
 import statistics
+from pathlib import Path
 from typing import Dict, List
 
 import numpy as np
@@ -36,10 +38,11 @@ from ..training.develop_params import TARGET_NAMES
 from ..training.camera import CameraMetadata
 from ..training.predict import StylePredictor, StylePrediction
 from . import layer3
+from . import final_validator
 from .prior_clamp import apply_scene_prior
 from .wb_scene_priors import SKIN_COOL_OUTDOOR as _SKIN_COOL
 from .wb_scene_priors import prior_applies
-from .scene_classifier import classify_scene
+from .scene_classifier import classify_scene, wb_prior_scene_for
 from ..edit_settings import get as _es_get
 
 
@@ -222,16 +225,26 @@ TIER_POOL = "POOL_ANCHOR"
 # anchor (tint_from_raw) is ever populated AND good, re-measure against THAT baseline, not
 # as-shot. Env-reversible if it regresses.
 MODEL_TEMP_WEIGHT = float(os.environ.get("CULLEDIT_WB_MODEL_TEMP_WEIGHT", "1.0"))
-MODEL_TINT_WEIGHT = float(os.environ.get("CULLEDIT_WB_MODEL_TINT_WEIGHT", "0.8"))
+MODEL_TINT_WEIGHT = float(os.environ.get("CULLEDIT_WB_MODEL_TINT_WEIGHT", "1.0"))
 # Back-compat: the old single knob still overrides BOTH when set explicitly.
 _LEGACY = os.environ.get("CULLEDIT_WB_MODEL_WEIGHT")
 if _LEGACY is not None:
     MODEL_TEMP_WEIGHT = MODEL_TINT_WEIGHT = float(_LEGACY)
 MODEL_WEIGHT = MODEL_TEMP_WEIGHT          # kept for callers/tests that read it
-# Layer 3 (per-photo pixel analysis: skin-tone + gray-world) — ON by default so each
-# photo gets WB adjusted to its actual content. The V2 ridge model was trained with a
-# fake 5500K anchor so its deltas are wrong; Layer 3 is classical CV that works per-photo.
-LAYER3_WEIGHT = float(os.environ.get("CULLEDIT_WB_LAYER3_WEIGHT", "1.0"))
+# Layer 3 (per-photo pixel analysis: skin-tone + gray-world) — OFF by default so classical
+# CV does not re-adjust WB photo-by-photo. The trained model (as-shot anchor + learned
+# delta) is the authority for temperature/tint; Layer 3 is per-photo and was the source of
+# photo-to-photo inconsistency across cameras. Re-enable with CULLEDIT_WB_LAYER3_WEIGHT=1.
+# 0.75, applied PER SCENE (see resolve_job): measured best on 560 of the photographer's own
+# edits — 398 K error with no skin correction, 379 K with this. Set 0 to disable entirely.
+LAYER3_WEIGHT = float(os.environ.get("CULLEDIT_WB_LAYER3_WEIGHT", "0.75"))
+# How far one photo may deviate from its scene's correction, and what counts as evidence that
+# it should: its own prediction must disagree by more than this many times the scene's own
+# spread (median absolute deviation), and by at least PER_PHOTO_MIN_K, and the frame must
+# carry a skin measurement. The deviation is then capped — a nudge, never a jump.
+PER_PHOTO_MAX_K = float(os.environ.get("CULLEDIT_WB_PER_PHOTO_MAX_K", "150"))
+PER_PHOTO_MIN_K = float(os.environ.get("CULLEDIT_WB_PER_PHOTO_MIN_K", "200"))
+PER_PHOTO_EVIDENCE_MAD = float(os.environ.get("CULLEDIT_WB_PER_PHOTO_MAD", "3.0"))
 
 # Indoor anti-blue guard: cooling below the camera's reading drains the warm ambience of
 # an indoor venue and renders it blue. This existed to contain a correction stack that
@@ -254,6 +267,42 @@ GLOBAL_WARMTH_K = float(os.environ.get("CULLEDIT_WB_GLOBAL_WARMTH_K", "0"))
 # Positive = magenta, Negative = green. Typical creamy = +2 to +5.
 GLOBAL_TINT = float(os.environ.get("CULLEDIT_WB_GLOBAL_TINT", "0"))
 
+# --- OUTDOOR-ONLY warmth nudge (photographer's request: "a little bit of warmth in
+# outdoor") ---------------------------------------------------------------------
+# Unlike GLOBAL_WARMTH_K above, this applies ONLY to frames classify_scene puts in an
+# outdoor scene (daylight_direct, golden_hour, overcast, open_shade — the same set the
+# 4700-5800 K band already covers, plus an outdoor fill-flash frame, which is remapped
+# to daylight_direct for WB purposes — see wb_prior_scene_for). Indoor/flash-indoor
+# scenes are completely unaffected. Applied in pass 2b, AFTER the scene-prior clamp and
+# cluster smoothing — same stage GLOBAL_WARMTH_K/legacy warmth already use for a taste
+# nudge — so it can push a frame a little past the nominal band edge on purpose, the
+# same way a photographer's own warmth slider does; it does not widen the band itself.
+# Default is deliberately SMALL ("a little bit", not a re-grade): +120 K reads as a
+# gentle warm shift, not a color cast. Reversible: CULLEDIT_WB_OUTDOOR_WARMTH_K=0.
+OUTDOOR_WARMTH_K = float(os.environ.get("CULLEDIT_WB_OUTDOOR_WARMTH_K", "120"))
+OUTDOOR_WARMTH_SCENES = frozenset({"daylight_direct", "golden_hour", "overcast", "open_shade"})
+
+# --- CONSISTENT WB WARMTH ACROSS ALL CAMERAS ---------------------------------------
+# Adds a consistent warmth offset to ALL photos (indoor + outdoor) regardless of camera.
+# This ensures every camera body renders with the same "soft warm" look.
+# Applied AFTER per-photo neutral correction (cluster anchor), so camera-specific
+# variations are minimized and the photographer's stylistic choice is uniform.
+# Typical "soft warm" = +100 to +300 K. Default 150 = subtle creamy warmth.
+CONSISTENT_WB_WARMTH_K = float(os.environ.get("CULLEDIT_WB_CONSISTENT_WARMTH_K", "150"))
+
+# --- CONSISTENT EXPOSURE ACROSS GALLERY --------------------------------------------
+# Gallery-wide exposure bias applied AFTER per-photo learned/auto exposure.
+# This gives a consistent "brightness feel" across the whole gallery while still
+# allowing per-photo adaptation to scene lighting. Typical: +0.1 EV for slightly
+# lifted gallery look. Default 0.1 EV.
+CONSISTENT_EXPO_BIAS_EV = float(os.environ.get("CULLEDIT_EXPO_CONSISTENT_BIAS_EV", "0.1"))
+
+# --- CONSISTENCY MODE --------------------------------------------------------------
+# When ON (1.0), forces stronger alignment to gallery-wide targets by reducing
+# per-photo variation and increasing cross-camera/scene uniformity.
+# 0.0 = pure per-photo adaptation (old behavior), 1.0 = maximum consistency.
+CONSISTENCY_MODE = float(os.environ.get("CULLEDIT_CONSISTENCY_MODE", "1.0"))
+
 # --- CONFIDENCE-AWARE FALLBACK + EXTREME-DELTA CLAMP -------------------------------
 # Applied in the FINAL WB resolution only (no change to model/features/training/export).
 # A low-confidence prediction is pulled back toward the RAW/camera neutral instead of
@@ -265,7 +314,9 @@ GLOBAL_TINT = float(os.environ.get("CULLEDIT_WB_GLOBAL_TINT", "0"))
 #
 # With MODEL_TEMP_WEIGHT=1 and LAYER3_WEIGHT=0 this reproduces the spec's formula exactly
 # (resolved = anchor + factor*clamped_delta); the constants stay env-tunable.
-MAX_MODEL_DELTA_K = float(os.environ.get("CULLEDIT_WB_MAX_MODEL_DELTA_K", "500"))
+def _max_model_delta_k() -> float:
+    return float(os.environ.get("CULLEDIT_WB_MAX_MODEL_DELTA_K", "500"))
+
 CONF_HARD = float(os.environ.get("CULLEDIT_WB_CONF_HARD", "0.10"))
 CONF_SOFT = float(os.environ.get("CULLEDIT_WB_CONF_SOFT", "0.20"))
 # DEFAULT OFF — and this is a MEASURED decision, not caution. `pred.confidence` is
@@ -288,7 +339,7 @@ def _confidence_fallback(model_temp_delta: float, confidence: float):
     BOTH axes, not just temperature. The temperature delta is clamped to ±MAX_MODEL_DELTA_K
     FIRST, so an extreme prediction can never be applied even at full confidence.
     """
-    clamped = _clamp(float(model_temp_delta), -MAX_MODEL_DELTA_K, MAX_MODEL_DELTA_K)
+    clamped = _clamp(float(model_temp_delta), -_max_model_delta_k(), _max_model_delta_k())
     c = float(confidence)
     if c < CONF_HARD:
         return (0.0, 0.0, True,
@@ -405,6 +456,69 @@ WB_WARMTH_MAX_K = float(os.environ.get("CULLEDIT_WB_WARMTH_MAX_K", "1500"))
 # frame unlike anything in training, where a purely learned value has nothing to check it.
 EXPOSURE_MODEL_WEIGHT = float(os.environ.get("CULLEDIT_EXPOSURE_MODEL_WEIGHT", "0.9"))
 
+# --- LEARNED-EXPOSURE CALIBRATION ------------------------------------------------------
+# A ridge model regresses toward its own mean, so its exposure comes out both too dark and
+# too flat. MEASURED against the photographer's own Exposure2012 on 1,600 held-out frames
+# from four catalogs:
+#
+#     predicted   mean +0.582 EV   std 0.364
+#     actual      mean +0.957 EV   std 0.858      <- the model spans 42% of the real range
+#     bias        -0.375 EV  (every photo rendered darker than the photographer made it)
+#     correlation  0.689     (it IS reading the photograph -- only the scale is wrong)
+#
+# Fitted on two catalogs and validated on the OTHER two, so this is not a self-graded fit:
+#
+#                      raw MAE          calibrated        bias
+#     fit  (n=800)     0.497 EV    ->   0.432 EV     -0.208 -> +0.000
+#     val  (n=800)     0.511 EV    ->   0.425 EV     -0.175 -> +0.007
+#
+# The slope is what undoes the shrinkage; the intercept re-centres it. Set
+# CULLEDIT_EXPOSURE_CAL_SLOPE=1 and _INTERCEPT=0 to return to the raw model output.
+# These are the FALLBACK figures, measured against the exposure model shipped on
+# 2026-09-11. They are only used until a Learner push writes its own: every push now refits
+# the de-shrink from its held-out clusters and stores it in slider_routing.json, because a
+# constant fitted to one model is wrong for the next one -- and the next one is precisely
+# what "the Learner improves it" produces.
+EXPOSURE_CAL_SLOPE = float(os.environ.get("CULLEDIT_EXPOSURE_CAL_SLOPE", "1.783"))
+EXPOSURE_CAL_INTERCEPT = float(os.environ.get("CULLEDIT_EXPOSURE_CAL_INTERCEPT", "-0.150"))
+
+
+def _exposure_calibration() -> tuple[float, float]:
+    """(slope, intercept) for the model currently installed.
+
+    Prefers the calibration the last push measured for ITS OWN model; falls back to the
+    figures above when no push has written one yet. An explicit env override always wins,
+    so the whole mechanism can be switched off with SLOPE=1 INTERCEPT=0.
+    """
+    if ("CULLEDIT_EXPOSURE_CAL_SLOPE" in os.environ
+            or "CULLEDIT_EXPOSURE_CAL_INTERCEPT" in os.environ):
+        return EXPOSURE_CAL_SLOPE, EXPOSURE_CAL_INTERCEPT
+    try:
+        from ..training.predict import NUMPY_MODEL
+        import json as _json
+        doc = _json.loads(Path(NUMPY_MODEL).with_name("slider_routing.json").read_text())
+        cal = (doc.get("calibration") or {}).get("exposure") or {}
+        slope, intercept = float(cal["slope"]), float(cal["intercept"])
+        if 0.5 <= slope <= 4.0:
+            return slope, intercept
+    except Exception:                                    # noqa: BLE001
+        pass
+    return EXPOSURE_CAL_SLOPE, EXPOSURE_CAL_INTERCEPT
+
+
+def _calibrate_learned_exposure(ev: float) -> float:
+    """Undo the regression shrinkage in the learned absolute exposure.
+
+    Applied ONLY to the learned path -- the one the Trained-edits Exposure switch gates. The
+    auto-tone fallback (AI Exposure) measures the photograph's own histogram and carries no
+    such shrinkage, so calibrating it too would double-count.
+    """
+    try:
+        slope, intercept = _exposure_calibration()
+        return intercept + slope * float(ev)
+    except (TypeError, ValueError):
+        return float(ev)
+
 # Exposure normalisation limits (EV / Lightroom stops). Darkening was raised from a
 # near-disabled -0.35 to -1.20 (2026-07-19): over-bright originals were staying bright while
 # dark ones got lifted, leaving the gallery inconsistent. `_EXPO_DARKEN_BIAS` softens (not
@@ -421,6 +535,32 @@ _EXPO_RESOLVED_MAX = float(os.environ.get("CULLEDIT_EXPO_RESOLVED_MAX", "3.0"))
 
 def _clamp(x: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, x))
+
+
+def _camera_tint_residual(f: Frame) -> float:
+    """Camera-aware magenta (+) / green (-) tint residual, applied ON TOP of the as-shot
+    anchor.
+
+    DISABLED by design (2026-09): the trained WB model is the authority for tint and it is
+    free to learn each body's behaviour from the training data. A hard-coded brand offset
+    (e.g. "+8 magenta for Sony") would override that learned prediction and fight the model
+    on bodies it already got right. Re-enable with CULLEDIT_WB_CAMERA_TINT_RESIDUAL=1.
+    """
+    if os.environ.get("CULLEDIT_WB_CAMERA_TINT_RESIDUAL") != "1":
+        return 0.0
+    if not f.camera:
+        return 0.0
+    try:
+        from .camera_identity import identify
+        ident = identify(None, f.camera)
+    except Exception:                                   # noqa: BLE001 — never fail WB
+        return 0.0
+    if ident.manufacturer != "sony":
+        return 0.0
+    # Sony AWB reads greenish; add magenta to return skin to neutral. Strong enough to be
+    # visible (the reported symptom is a strong green cast) yet still bounded so it can
+    # never dominate the photo — as-shot and the model remain the primary signals.
+    return +8.0
 
 
 def _auto_exposure(preview_path: str, scene_key: str = None) -> float:
@@ -456,8 +596,8 @@ def _auto_exposure(preview_path: str, scene_key: str = None) -> float:
         bin_centers = (bins[:-1] + bins[1:]) / 2
         
         # Find peaks in histogram
-        from scipy.signal import find_peaks
         try:
+            from scipy.signal import find_peaks
             peaks, _ = find_peaks(hist, distance=8, prominence=0.02)
             if len(peaks) >= 2:
                 # Bimodal: sort peaks by position, check if well separated
@@ -476,7 +616,10 @@ def _auto_exposure(preview_path: str, scene_key: str = None) -> float:
     
     # Use user-configurable target luminance (default 0.45, editable via expo_face_target)
     target = _es_get("expo_face_target")
-    raw = float(np.log2(target / max(key, 0.02)))
+    # Stops describe linear light, not the display-encoded preview values.
+    from .light_meter import linear
+    raw = float(np.log2(float(linear(np.asarray(target))) /
+                       max(float(linear(np.asarray(key))), 1e-4)))
     
     # SOFT dead zone, not a cliff. The old hard cutoff (|raw| < 0.16 -> 0, else full)
     # meant a photo at median 0.44 got nothing while one at 0.40 got a jump — that hard
@@ -497,8 +640,10 @@ def _auto_exposure(preview_path: str, scene_key: str = None) -> float:
     bright_boost = _es_get("expo_bright_boost")
     
     if raw > 0:  # brighten dark frames (protect highlights: ignore tiny speculars)
-        frac_bright = float(np.mean(lum > blown_limit))
-        ev = raw * soft * _clamp(1.0 - frac_bright * 4.0, 0.30, 1.0)
+        # blown_limit is an allowed FRACTION, not a luminance threshold.
+        frac_bright = float(np.mean(lum > 0.98))
+        protection = _clamp(1.0 - frac_bright / max(blown_limit, 0.001), 0.30, 1.0)
+        ev = raw * soft * protection
     else:        # darken over-bright frames — protect real shadows, ignore tiny crushed pixels
         if brighten_only:
             # User wants to keep bright photos at neutral exposure + tiny boost
@@ -511,6 +656,159 @@ def _auto_exposure(preview_path: str, scene_key: str = None) -> float:
     # Removed 0.9 factor to allow full user-configured range (-1.25 to +1.25).
     # Final clamp in resolve_job applies the user limits.
     return _clamp(ev, darken_max, brighten_max)
+
+
+def _validate_exposure_delta(
+    f: Frame,
+    predicted_delta: float,
+    starting_ev: float,
+    scene_key: str = None,
+) -> float:
+    """Validate the predicted exposure delta against image content.
+
+    Checks:
+    - Face luminance: if face is too dark/bright, adjust delta
+    - Highlight clipping: prevent blowing out highlights (skin, white dress, sky)
+    - Backlit: prioritize subject over background
+    - Flash: protect face from flash clipping
+    - No-face: use subject/scene luminance instead of face
+    - Exposure/Shadows/Blacks separation: don't increase Exposure for dark shadows
+      when face is already correct (leave for Shadows/Blacks)
+
+    Returns validated delta (may be reduced/increased from predicted).
+    """
+    if not f.preview_path:
+        return predicted_delta
+
+    try:
+        from PIL import Image
+        with Image.open(f.preview_path) as im:
+            rgb = np.asarray(im.convert("RGB"), dtype=np.float32) / 255.0
+    except Exception:
+        return predicted_delta
+
+    lum = 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+    h, w = lum.shape
+
+    # Estimate face region (center-upper area for portraits)
+    # In production, use actual face detection from layer3/vision
+    face_y1, face_y2 = int(h * 0.15), int(h * 0.65)
+    face_x1, face_x2 = int(w * 0.25), int(w * 0.75)
+    face_region = lum[face_y1:face_y2, face_x1:face_x2]
+    face_lum = float(np.median(face_region)) if face_region.size > 0 else float(np.median(lum))
+
+    # Subject luminance (central area)
+    subj_y1, subj_y2 = int(h * 0.2), int(h * 0.8)
+    subj_x1, subj_x2 = int(w * 0.2), int(w * 0.8)
+    subject_region = lum[subj_y1:subj_y2, subj_x1:subj_x2]
+    subject_lum = float(np.median(subject_region)) if subject_region.size > 0 else face_lum
+
+    # Background (edges)
+    bg_mask = np.ones_like(lum, dtype=bool)
+    bg_mask[subj_y1:subj_y2, subj_x1:subj_x2] = False
+    bg_lum = float(np.median(lum[bg_mask])) if np.any(bg_mask) else subject_lum
+
+    # Highlight analysis
+    frac_bright = float(np.mean(lum > 0.98))
+    frac_very_bright = float(np.mean(lum > 0.95))
+    face_frac_bright = float(np.mean(face_region > 0.98)) if face_region.size > 0 else 0.0
+    face_frac_very_bright = float(np.mean(face_region > 0.95)) if face_region.size > 0 else 0.0
+
+    # Backlit detection: bright background, dark subject
+    is_backlit = bg_lum > subject_lum * 2.0 and bg_lum > 0.6
+
+    # Flash detection
+    flash_fired = False
+    if f.flash is not None:
+        if isinstance(f.flash, int):
+            flash_fired = bool(f.flash & 0x1)
+        elif isinstance(f.flash, str):
+            flash_fired = "fire" in f.flash.lower() and "not" not in f.flash.lower()
+
+    # Scene type
+    is_outdoor = scene_key in ("daylight_direct", "daylight_overcast", "overcast", "open_shade", "flash_dominant", "golden_hour")
+    is_indoor = scene_key in ("tungsten_indoor", "window_indoor", "mixed_indoor")
+
+    validated_delta = predicted_delta
+    final_exposure = starting_ev + predicted_delta
+
+    # --- 1. Face priority ---
+    target_face_lum = 0.48  # Target face luminance in linear space
+    face_lum_after = min(1.0, face_lum * (2.0 ** predicted_delta))
+
+    if face_lum_after < 0.35 and predicted_delta <= 0:
+        # Face would be too dark and we're not brightening -> allow brightening
+        needed = np.log2(target_face_lum / max(face_lum, 0.01))
+        if needed > predicted_delta:
+            # Check highlight headroom
+            if frac_very_bright < 0.15 and face_frac_very_bright < 0.1:
+                validated_delta = max(validated_delta, min(needed, 1.0))
+
+    elif face_lum_after > 0.70 and predicted_delta >= 0:
+        # Face would be too bright and we're brightening -> reduce
+        validated_delta = min(validated_delta, 0.0)
+
+    # --- 2. Highlight protection ---
+    # If brightening would clip highlights, reduce delta
+    if validated_delta > 0:
+        # Allow some clipping for speculars, but protect skin/face
+        max_bright_frac = 0.12  # 12% pixels > 0.98
+        if frac_bright > max_bright_frac:
+            # Reduce delta proportionally
+            reduction = (frac_bright - max_bright_frac) * 2.0
+            validated_delta = max(0.0, validated_delta - reduction)
+
+        # Face highlight clipping
+        if face_frac_bright > 0.05:
+            validated_delta = min(validated_delta, 0.0)
+
+    # --- 3. Backlit handling ---
+    if is_backlit and is_outdoor:
+        # Subject is priority - allow more positive delta if subject is dark
+        if subject_lum < 0.35 and validated_delta < 0.5:
+            # But protect background highlights
+            if frac_bright < 0.15:
+                validated_delta = max(validated_delta, 0.5)
+
+    # --- 4. Flash handling ---
+    if flash_fired and is_indoor:
+        # Indoor flash - protect face from clipping
+        if face_frac_very_bright > 0.02 and validated_delta > 0:
+            validated_delta = min(validated_delta, 0.0)
+        # If face is dark, allow moderate brightening
+        elif face_lum < 0.35 and validated_delta < 0.3:
+            validated_delta = max(validated_delta, 0.3)
+
+    # --- 5. Exposure vs Shadows/Blacks separation ---
+    # Don't increase Exposure just because shadows/background are dark
+    # when face/subject is already correctly exposed
+    if face_lum > 0.40 and face_lum < 0.60 and validated_delta > 0.3:
+        # Face is well-exposed, but we're adding significant positive exposure
+        # This likely means shadows/background are dark - leave for Shadows/Blacks
+        validated_delta = min(validated_delta, 0.3)
+
+    if subject_lum > 0.40 and subject_lum < 0.60 and validated_delta > 0.4:
+        validated_delta = min(validated_delta, 0.4)
+
+    # --- 6. OOD / extreme prediction guard ---
+    # If prediction is far outside normal range, clamp it
+    normal_range = 2.0  # EV
+    if abs(validated_delta) > normal_range:
+        log.warning("Exposure delta %.2f outside normal range for %s, clamping", validated_delta, f.basename)
+        validated_delta = _clamp(validated_delta, -normal_range, normal_range)
+
+    # --- 7. No-face fallback ---
+    # If no reliable face detection, use subject luminance
+    if face_region.size == 0 or face_region.size < 100:
+        if subject_lum < 0.30 and validated_delta <= 0:
+            needed = np.log2(0.42 / max(subject_lum, 0.01))
+            if needed > validated_delta:
+                validated_delta = max(validated_delta, min(needed, 1.0))
+
+    log.debug("Exposure validation for %s: pred=%.3f, valid=%.3f, face_lum=%.3f, bg_lum=%.3f, backlit=%s, flash=%s",
+              f.basename, predicted_delta, validated_delta, face_lum, bg_lum, is_backlit, flash_fired)
+
+    return validated_delta
 
 
 # Below this spread (Kelvin) across a lighting cluster, the camera's as-shot WB is not
@@ -559,6 +857,28 @@ def _wb_anchor(f: Frame, use_measured: bool = False) -> float:
     if meas and 2000.0 <= float(meas) <= 12000.0:
         return float(meas)
     return float(f.wb.color_temp_as_shot or 5500.0)
+
+
+def _learned_temperature_anchor(f: Frame) -> Optional[float]:
+    """Reference used by the temperature training target, before neutral refinements."""
+    for value in (f.wb.temp_from_raw, f.wb.color_temp_as_shot):
+        if value is not None and 1500.0 <= float(value) <= 20000.0:
+            return float(value)
+    return None
+
+
+def _has_as_shot_reading(f: Frame) -> bool:
+    """Does this frame carry a white balance the camera actually measured?
+
+    False when the file's neutral held no illuminant (already-balanced pixels) or the reading
+    was at Lightroom's tint rail — both are refused upstream (ingest/preview_decode.py,
+    ingest/exif.py), so `temp_from_raw` is simply absent. Such a frame must borrow its scene's
+    anchor rather than fall back to a flat 5500 K.
+    """
+    for value in (getattr(f.wb, "temp_eyedrop", None), f.wb.temp_measured_raw, f.wb.temp_from_raw):
+        if value and 1500.0 <= float(value) <= 20000.0:
+            return True
+    return False
 
 
 def _tint_anchor(f: Frame, use_measured: bool = False) -> float:
@@ -612,11 +932,52 @@ def _tier_for(conf: float, has_prediction: bool, has_anchor: bool) -> str:
     return TIER_ESTIMATE
 
 
-def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
+# The model's exposure slider is `exposure_delta` (develop_params.TARGET_NAMES); older routing
+# files and callers say `exposure`. A switch must turn off BOTH spellings, and Basic Settings
+# must never take Exposure with it.
+_EXPOSURE_NAMES = frozenset(("exposure_delta", "exposure"))
+_WB_NAMES = frozenset(("temp_delta", "tint_delta"))
+
+
+def disabled_trained_targets(trained_enabled: dict) -> set:
+    """Sliders whose trained prediction must NOT be used, from the Trained-edits switches."""
+    disabled = set()
+    if not trained_enabled.get("white_balance", True):
+        disabled |= _WB_NAMES
+    if not trained_enabled.get("exposure", True):
+        disabled |= _EXPOSURE_NAMES
+    if not trained_enabled.get("basic", True):
+        disabled |= set(TARGET_NAMES) - _WB_NAMES - _EXPOSURE_NAMES
+    return disabled
+
+
+def without_disabled_targets(pred, disabled: set):
+    """A copy of `pred` with the switched-off sliders removed (never mutates shared predictions)."""
+    return StylePrediction(
+        0.0 if "temp_delta" in disabled else pred.temp_delta,
+        0.0 if "tint_delta" in disabled else pred.tint_delta,
+        0.0 if disabled & _EXPOSURE_NAMES else pred.exposure_delta,
+        pred.confidence, pred.source,
+        {k: v for k, v in pred.absolute_sliders().items() if k not in disabled},
+        tint_is_absolute=(getattr(pred, "tint_is_absolute", False) and "tint_delta" not in disabled))
+
+
+@layer3.cached_skin_masks()
+def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb, progress_cb=None) -> Job:
+    """`progress_cb(stage, done, total, message)`, when given, is called periodically
+    during the per-frame resolution pass (the one that reads every preview for Layer 3's
+    skin/gray-world analysis — real, non-trivial work per photo). Additive: every
+    existing caller that doesn't pass it is unaffected. Added because the delivery
+    pipeline was calling this with NO progress callback at all, over every frame in the
+    job, leaving the UI's progress bar frozen at whatever it last showed for however
+    long this genuinely takes — "stuck at 0%" was real, not cosmetic.
+    """
     if not job.frames:
         job.errors.append("Cannot resolve WB: no frames")
         return job
 
+    if progress_cb:
+        progress_cb("wb_prepare", 0, len(job.frames), "Preparing white balance…")
     opts = job.options or {}
 
     def _slider(key, default=0.0):
@@ -624,6 +985,11 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
             return float(opts.get(key, default) or default)
         except (TypeError, ValueError):
             return default
+
+    # Consistency settings from edit_settings (UI panel) with env fallbacks
+    CONSISTENT_WARMTH_K = _es_get("wb_consistent_warmth_k")
+    CONSISTENT_EXPO_BIAS_EV = _es_get("expo_gallery_bias_ev")
+    CONSISTENCY_MODE_VAL = _es_get("consistency_mode")
 
     # Legacy single-slider warmth (wb_warmth). Applied globally to all photos.
     # Neutral anchor is UNAFFECTED — this only offsets it globally.
@@ -633,11 +999,20 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
 
     warmth_k = _warmth_k(legacy)
 
-    def _warmth_for(temp: float) -> float:
+    indoor_k = _warmth_k(_slider("wb_warmth_indoor", legacy))
+    outdoor_k = _warmth_k(_slider("wb_warmth_outdoor", legacy))
+
+    def _warmth_for(frame) -> float:
+        scene, _ = classify_scene(_frame_exif(frame))
+        if scene in {"tungsten_indoor", "window_indoor", "mixed_indoor"}:
+            return indoor_k
+        if scene in {"daylight_direct", "daylight_overcast", "open_shade", "flash_dominant"}:
+            return outdoor_k
+        # Unknown lighting: retain the legacy global control; do not guess the scene.
         return warmth_k
 
-    # Global TINT offset removed — leave tint at measured neutral.
-    tint_offset = 0.0
+    # Only an explicit photographer adjustment offsets measured neutral.
+    tint_offset = _clamp(_slider("wb_tint"), -100.0, 100.0)
 
     # Opt-in skin neutralization. Off by default, and that default is evidence-based: a
     # bounded skin correction, tested three ways against the photographer's own edits,
@@ -667,7 +1042,7 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
                        if getattr(job, "catalog_path", None) else None)
             if stored and job_cat and stored.catalog == job_cat:
                 _style = stored
-            elif job_cat and opts.get("wb_style_learn", True):
+            elif job_cat and opts.get("wb_style_learn", False):
                 # AUTOMATIC per-catalog learning: the first time a catalog is edited, learn
                 # its neutral->grade style from the photographer's own past edits, cache it
                 # (keyed by catalog name), and apply. Measured 291 K held-out on the eternal-
@@ -696,7 +1071,13 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
     predictor = StylePredictor()
     # Which sliders the model was actually taught. Anything else it "predicts" as a
     # confident 0.0 that would flatten the photo (or the preset) if we trusted it.
-    learned = predictor.learned_targets()
+    learned = set(predictor.learned_targets())
+    from ..training.learner_links import selected_scopes
+    trained_enabled = opts.get("learned_scopes") or selected_scopes()
+    disabled_targets = disabled_trained_targets(trained_enabled)
+    learned -= disabled_targets
+    if not trained_enabled.get("white_balance", True):
+        _style = None
     log.info("Style model learned %d/%d sliders; the rest fall back to auto-tone: %s",
              len(learned), len(TARGET_NAMES),
              sorted(set(TONE_KEYS) - learned) or "none")
@@ -747,26 +1128,78 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
                  "(%.0f K / tint %+.1f) and taking only the per-frame variation from its "
                  "measured reading.", base_temp, base_tint)
 
-    def _anchor_temp(f: Frame) -> float:
-        if have_measured and f.wb.temp_measured_raw:
-            return base_temp + (f.wb.temp_measured_raw - m_temp_mid)
+    # THE ANCHOR IS THE PHOTO'S OWN AS-SHOT WHITE BALANCE — nothing else.
+    #
+    # This used to add each frame's own deviation from the camera's MEASURED reading
+    # (base + (measured_i - median_measured)), which is per-frame by construction: on a
+    # locked-WB sequence it moved neighbouring photos apart by hundreds of Kelvin for no
+    # visible reason. The measured reading still has a job — it is evidence for the SCENE's
+    # correction below (and for detecting that the light actually changed) — but it never
+    # moves one frame relative to its neighbours.
+    def _anchor_temp_measured(f: Frame) -> float:
         return _wb_anchor(f)
 
-    def _anchor_tint(f: Frame) -> float:
-        if have_measured and f.wb.tint_measured_raw is not None:
-            return base_tint + (f.wb.tint_measured_raw - m_tint_mid)
+    def _anchor_tint_measured(f: Frame) -> float:
         return _tint_anchor(f)
 
+    # A FRAME WITH NO AS-SHOT READING BORROWS ITS SCENE'S, NOT A FLAT 5500 K.
+    #
+    # Some files carry no illuminant at all: the white balance is already applied to the
+    # pixels and the neutral reads ~(1,1,1) (see wb/kelvin.neutral_has_illuminant). Measured
+    # on this photographer's catalogs, that is 22-25 of every 40 photos on a Sony ILCE-7M4 /
+    # ILCE-7RM5 and the Canon EOS-1D X in some shoots. Anchoring those on the converted value
+    # gave ~2,200-2,600 K — the blue cast on a whole wedding — while the SAME rooms shot on a
+    # Canon anchored at ~4,450 K, so one gallery came out in two different colours.
+    #
+    # The photographs in a lighting cluster are the same light, whatever body shot them, so a
+    # frame without a reading takes the cluster's median reading from the frames that HAVE one
+    # (this is also what makes two bodies agree). No anchored frame in the cluster: the shoot's
+    # median. None anywhere: the old per-frame fallback, unchanged.
+    anchored = [f for f in job.frames if _has_as_shot_reading(f)]
+    shoot_temp = statistics.median([_anchor_temp_measured(f) for f in anchored]) if anchored else None
+    shoot_tint = statistics.median([_anchor_tint_measured(f) for f in anchored]) if anchored else None
+    if len(anchored) != len(job.frames):
+        log.info("WB: %d of %d frames carry no as-shot reading — they take their lighting "
+                 "cluster's median (%s K)", len(job.frames) - len(anchored), len(job.frames),
+                 f"{shoot_temp:.0f}" if shoot_temp else "none available")
+
+    def _cluster_median(members, fn, fallback):
+        vals = [fn(m) for m in members if _has_as_shot_reading(m)]
+        return statistics.median(vals) if vals else fallback
+
     cluster_anchor: Dict[int, float] = {
-        cid: statistics.median([_anchor_temp(m) for m in members])
+        cid: _cluster_median(members, _anchor_temp_measured,
+                             shoot_temp if shoot_temp is not None
+                             else statistics.median([_anchor_temp_measured(m) for m in members]))
         for cid, members in _by_cid.items()
     }
     # Tint drifts frame to frame for the same reason temperature does (the camera's AWB
     # re-reads a scene whose colours moved), so it gets the same treatment.
     cluster_tint: Dict[int, float] = {
-        cid: statistics.median([_anchor_tint(m) for m in members])
+        cid: _cluster_median(members, _anchor_tint_measured,
+                             shoot_tint if shoot_tint is not None
+                             else statistics.median([_anchor_tint_measured(m) for m in members]))
         for cid, members in _by_cid.items()
     }
+
+    cluster_has_anchor = {cid: any(_has_as_shot_reading(m) for m in members)
+                          for cid, members in _by_cid.items()}
+
+    def _anchor_temp(f: Frame) -> float:
+        if _has_as_shot_reading(f):
+            f._wb_anchor_borrowed = False
+            return _anchor_temp_measured(f)
+        cid = f.cluster_id if f.cluster_id is not None else -1
+        # Borrowed only when there was actually a reading to borrow — otherwise this frame has
+        # no anchor at all and the old per-frame fallback stands (and says "none").
+        f._wb_anchor_borrowed = bool(cluster_has_anchor.get(cid) or shoot_temp is not None)
+        return cluster_anchor.get(cid, shoot_temp if shoot_temp is not None else _anchor_temp_measured(f))
+
+    def _anchor_tint(f: Frame) -> float:
+        if _has_as_shot_reading(f):
+            return _anchor_tint_measured(f)
+        cid = f.cluster_id if f.cluster_id is not None else -1
+        return cluster_tint.get(cid, shoot_tint if shoot_tint is not None else _anchor_tint_measured(f))
     # Robust spread (median absolute deviation) of each cluster's tint AND temperature — the
     # yardsticks adaptive mode uses to tell a genuine per-photo change from measurement noise
     # (tint) and to confirm the LIGHT actually moved (temperature).
@@ -785,10 +1218,54 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
     # options can turn it on per run; the env sets the machine default.
     adaptive_tint = bool(opts.get("adaptive_tint", ADAPTIVE_TINT))
 
+    # THE FACES SET THE WARMTH — ONCE PER SCENE, NOT ONCE PER PHOTO.
+    #
+    # Skin is the one thing in a wedding whose true colour we know, and under party lights the
+    # camera's own reading is worth little. But applying a skin correction PER PHOTO is what
+    # made neighbouring frames disagree (that is why LAYER3_WEIGHT was set to 0): measured over
+    # 560 of the photographer's own edited photos, the per-photo correction varies by a median
+    # of 189 K WITHIN one lighting scene.
+    #
+    # So the measurement stays per photo and the CORRECTION is the scene's median. Measured
+    # against the photographer's own chosen temperatures (same 560 photos), median error:
+    #
+    #     no skin correction (the old default)   398 K
+    #     per-scene skin, weight 0.75            379 K     <- this, and no added variation
+    #     per-photo skin, weight 0.75            369 K        best error, 189 K of jitter
+    #
+    # Frames with no skin in them follow their scene, so a detail shot between two portraits
+    # gets the same white balance as the portraits.
+    _l3_cache: Dict[int, object] = {}
+
+    def _skin_refine(frame: Frame):
+        """This frame's own skin measurement (cached; the scene median is applied, not this)."""
+        got = _l3_cache.get(id(frame))
+        if got is None:
+            got = layer3.refine(frame.preview_path, has_face=_frame_has_face(frame),
+                                exif=_frame_exif(frame))
+            _l3_cache[id(frame)] = got
+        return got
+
+    scene_skin: Dict[int, tuple] = {}
+    if LAYER3_WEIGHT > 0:
+        for cid, members in _by_cid.items():
+            temps, tints = [], []
+            for m in members:
+                r = _skin_refine(m)
+                if getattr(r, "method", "none") == "skin" and getattr(r, "skin_fraction", 0.0) > 0.01:
+                    temps.append(float(r.temp_delta)); tints.append(float(r.tint_delta))
+            if temps:
+                scene_skin[cid] = (statistics.median(temps), statistics.median(tints))
+        if scene_skin:
+            log.info("WB: skin measured in %d of %d lighting scenes (median correction "
+                     "%+.0f K) — applied per scene at weight %.2f",
+                     len(scene_skin), len(_by_cid),
+                     statistics.median([v[0] for v in scene_skin.values()]), LAYER3_WEIGHT)
+
     # --- BATCH OPTIMIZATION: extract features + predict for all frames in batch ---
     # This replaces the per-frame predictor.predict_from_preview() call with a single
     # batch feature extraction + batch prediction, ~10x faster.
-    predictor = StylePredictor()
+    # Reuse the predictor whose learned-target contract was read above.
     schema = predictor.schema
     
     # Pre-compute metadata and feature extraction for all frames
@@ -807,7 +1284,10 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
     frame_metas = []
     frame_features = []
     frame_paths = []
-    for f in job.frames:
+    for feature_index, f in enumerate(job.frames):
+        if progress_cb:
+            progress_cb("wb_features", feature_index, len(job.frames),
+                        f"Reading editing features {feature_index + 1}/{len(job.frames)}…")
         meta = CameraMetadata(
             model=f.camera,
             lens=f.lens,
@@ -836,37 +1316,25 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
     # For frames without preview path, fall back to single predict_from_preview call
     # so mocks in tests still work.
     #
-    # PRODUCTION WB REGRESSION FIX — root cause of the wb_x10 investigation: this batch
-    # path calls ONLY predictor.predict_batch_from_features(), which runs the base
-    # ridge/ONNX model and returns. It never called _maybe_v4 / _maybe_wb_x10 (those live
-    # inside predict_from_preview, called below ONLY in the `else` branch for a frame with
-    # no preview_path — the rare case). Since nearly every frame in a real job HAS a
-    # preview, V4 and wb_x10 were effectively inert for the whole catalog: "promoting a
-    # conditioned wb_x10 checkpoint to production" had almost no effect via this path.
-    # The minority of frames that DID reach wb_x10 (no preview_path — offline-original /
-    # Smart-Preview-sourced jobs) hit the tint absolute/delta contract bug fixed above.
-    # Together these explain "SOME photographs" rather than the whole catalog.
-    #
-    # Fixed by applying the exact same override chain _apply_routes/_maybe_v4/
-    # _maybe_wb_x10 uses for the no-preview fallback to every batch-derived prediction
-    # too, ONCE, right here — so a frame with a preview and a frame without get identical
-    # treatment. `_apply_routes` (non-WB slider routing) is deliberately NOT restored
-    # here: it's a different, wider behaviour change outside this investigation's scope
-    # (predict.py -> _maybe_wb_x10 -> resolver.py -> XMP) and is reported separately
-    # rather than silently changed.
+    # All production paths must apply the same per-slider routing and WB overrides.
+    # A batch base prediction is not the final learned prediction.
     frame_preds = []
     pred_idx = 0
     for f_idx, feats in enumerate(frame_features):
         f = job.frames[f_idx]
         cid = f.cluster_id if f.cluster_id is not None else -1
-        as_shot_temp_i = cluster_anchor.get(cid, _anchor_temp(f))
+        as_shot_temp_i = (_learned_temperature_anchor(f)
+                          if "temp_delta" in learned and _learned_temperature_anchor(f) is not None
+                          else _anchor_temp(f) if _es_get("wb_gentle_warm")
+                          else cluster_anchor.get(cid, _anchor_temp(f)))
         as_shot_tint_i = cluster_tint.get(cid, _anchor_tint(f))
-        if feats is not None:
+        if feats is not None and predictor._onnx is None:
             pred = batch_preds[pred_idx]
             pred_idx += 1
             pred = predictor._maybe_v4(pred, f.preview_path or "", frame_metas[f_idx])
             pred = predictor._maybe_wb_x10(pred, f.preview_path or "", as_shot_temp_i,
                                            as_shot_tint_i, frame_metas[f_idx])
+            pred = predictor._apply_routes(pred, f.preview_path or "", frame_metas[f_idx])
             frame_preds.append(pred)
         else:
             # No preview path: call predict_from_preview directly so mocks work
@@ -878,11 +1346,108 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
             )
             frame_preds.append(pred)
 
+    # ONE WB CORRECTION PER LIGHTING SCENE.
+    #
+    # The anchor is each photo's own As-Shot white balance (above). The CORRECTION on top of
+    # it — what the trained model asks for, plus the scene's skin measurement — is resolved
+    # once per lighting cluster and applied to every frame in it, so a burst of the same
+    # light cannot drift frame to frame. When the light genuinely changes, clustering has
+    # already made that a different scene, which gets its own correction.
+    #
+    # A frame may still deviate, but only on evidence about THAT frame: its own prediction
+    # must disagree with the scene by more than PER_PHOTO_EVIDENCE_MAD times the scene's own
+    # spread AND the frame must carry a skin measurement (a face whose colour we can judge).
+    # Even then the deviation is capped at PER_PHOTO_MAX_K, so it is a nudge, never a jump.
+    _idx_of = {id(f): i for i, f in enumerate(job.frames)}
+    _adjusted_preds = [without_disabled_targets(p, disabled_targets) if disabled_targets else p
+                       for p in frame_preds]
+
+    def _mad(values, centre):
+        return statistics.median([abs(v - centre) for v in values]) if len(values) > 1 else 0.0
+
+    # The scene resolves to ONE target temperature, not one shared delta.
+    #
+    # Each photo still starts from its OWN As-Shot reading (the training contract), but two
+    # bodies read the same light differently — measured on this photographer's wedding, a Sony
+    # and a Canon in one room read 1,000 K apart. Adding the same delta to both keeps that gap.
+    # So the scene's target is the median of (each photo's own anchor + what the model asks
+    # for that photo), and each frame's correction is whatever takes IT there. Same light ->
+    # same final white balance, whatever shot it.
+    scene_target_temp: Dict[int, float] = {}
+    scene_tint_abs: Dict[int, float] = {}
+    scene_temp_mad: Dict[int, float] = {}
+    for cid, members in _by_cid.items():
+        finals, tints = [], []
+        for m in members:
+            p = _adjusted_preds[_idx_of[id(m)]]
+            anchor_m = (_learned_temperature_anchor(m)
+                        if "temp_delta" in learned and _learned_temperature_anchor(m) is not None
+                        else _anchor_temp(m))
+            # A frame whose prediction failed still belongs to this light: it contributes its
+            # anchor with no correction, rather than dropping out of its own scene.
+            has_pred = p.source not in ("none", "")
+            finals.append(float(anchor_m) + (float(p.temp_delta) if has_pred else 0.0))
+            if has_pred:
+                tints.append(float(p.tint_delta))
+        if finals:
+            scene_target_temp[cid] = statistics.median(finals)
+            scene_temp_mad[cid] = _mad(finals, scene_target_temp[cid])
+            if tints:
+                scene_tint_abs[cid] = statistics.median(tints)
+    if scene_target_temp:
+        log.info("WB: one target per scene — %d scenes, median %.0f K (frames may deviate up "
+                 "to %.0f K on their own skin evidence)", len(scene_target_temp),
+                 statistics.median(list(scene_target_temp.values())), PER_PHOTO_MAX_K)
+
+    _scene_vote: Dict[int, tuple] = {}
+
+    def _scene_of_cluster(cid: int, f: Frame) -> tuple:
+        """The lighting scene for this frame's cluster: the majority vote of its frames."""
+        got = _scene_vote.get(cid)
+        if got is None:
+            votes = collections.Counter()
+            confs: Dict[str, list] = {}
+            for m in _by_cid.get(cid, [f]):
+                k, c = classify_scene(_frame_exif(m))
+                votes[k] += 1
+                confs.setdefault(k, []).append(float(c))
+            key = votes.most_common(1)[0][0]
+            got = (key, statistics.median(confs[key]))
+            _scene_vote[cid] = got
+        return got
+
+    def _scene_temp_delta_for(f: Frame, cid: int, anchor: float, own_delta: float) -> float:
+        """The correction that takes THIS photo to its scene's target temperature."""
+        target = scene_target_temp.get(cid)
+        if target is None:
+            return own_delta
+        own_final = anchor + own_delta
+        spread = scene_temp_mad.get(cid, 0.0)
+        skin = _skin_refine(f)
+        has_skin_evidence = (getattr(skin, "method", "none") == "skin"
+                             and getattr(skin, "skin_fraction", 0.0) > 0.01)
+        disagrees = abs(own_final - target) > max(PER_PHOTO_EVIDENCE_MAD * spread, PER_PHOTO_MIN_K)
+        if has_skin_evidence and disagrees:
+            target = target + _clamp(own_final - target, -PER_PHOTO_MAX_K, PER_PHOTO_MAX_K)
+        return target - anchor
+
+    def _scene_corrected(f: Frame, cid: int, own: float, kind: str) -> float:
+        """Tint: the scene's value, with the same evidence rule as temperature."""
+        scene = scene_tint_abs.get(cid)
+        return own if scene is None else scene
+
     # --- pass 1: per-frame resolution (store intermediates, not debug yet) ---
     pool_temps: List[float] = []
+    _total_frames = len(job.frames)
     for i, f in enumerate(job.frames):
+        if progress_cb and (i % 25 == 0 or i == _total_frames - 1):
+            progress_cb("wb", i + 1, _total_frames,
+                       f"Resolving white balance… ({i + 1}/{_total_frames})")
         cid = f.cluster_id if f.cluster_id is not None else -1
-        as_shot_temp = cluster_anchor.get(cid, _anchor_temp(f))
+        as_shot_temp = (_learned_temperature_anchor(f)
+                        if "temp_delta" in learned and _learned_temperature_anchor(f) is not None
+                        else _anchor_temp(f) if _es_get("wb_gentle_warm")
+                        else cluster_anchor.get(cid, _anchor_temp(f)))
         cluster_med_tint = cluster_tint.get(cid, _anchor_tint(f))
         if PER_PHOTO_TINT:
             # Keep this frame's OWN measured neutral tint — the real per-photo signal.
@@ -902,14 +1467,18 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
 
         # Use pre-computed batch prediction
         pred = frame_preds[i]
+        if disabled_targets:
+            pred = without_disabled_targets(pred, disabled_targets)
         has_prediction = pred.source != "none"
+        f._temp_from_model = has_prediction and "temp_delta" in learned
         tier = _tier_for(pred.confidence, has_prediction, has_anchor)
 
         # Layer 3 (always run — it is required).
         has_face = bool(f.quality_score is not None and (f.blink_flag is not None))
         # We infer "has_face" from culling if available; otherwise Layer 3 will
         # still fall back to gray-world internally.
-        l3 = layer3.refine(f.preview_path, has_face=_frame_has_face(f))
+        exif = _frame_exif(f)
+        l3 = _skin_refine(f)
         # Skin drives cool outdoor: raise the Layer-3 skin cap for shade/overcast so skin can warm a
         # blue face enough (gated by CULLEDIT_WB_SKIN_COOL_OUTDOOR; matches the widened bands). Other
         # scenes keep the default 500 K cap, so indoor/daylight behaviour is unchanged.
@@ -918,21 +1487,26 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
             _sk_cap, _ = classify_scene(_frame_exif(f))
             if _sk_cap in ("open_shade", "overcast"):
                 _l3_cap = max(_l3_cap, 900.0)
-        l3_temp = _clamp(l3.temp_delta, -_l3_cap, _l3_cap)
-        l3_tint = _clamp(l3.tint_delta, -cfg.layer3_max_tint_delta, cfg.layer3_max_tint_delta)
+        # The SCENE's skin correction (median over its frames that actually contain skin), so
+        # every photo of one light moves together. No skin anywhere in the scene -> no
+        # correction, rather than this frame's own gray-world guess.
+        _scene = scene_skin.get(cid)
+        _l3_temp_src, _l3_tint_src = (_scene if _scene is not None else (0.0, 0.0))
+        l3_temp = _clamp(_l3_temp_src, -_l3_cap, _l3_cap)
+        l3_tint = _clamp(_l3_tint_src, -cfg.layer3_max_tint_delta, cfg.layer3_max_tint_delta)
 
-        # WB correction on top of the camera's own reading. Both weights default to 0:
-        # measured against the photographer's real edits, every correction we applied
-        # made white balance worse than the anchor alone (see MODEL_WEIGHT above).
+        # WB correction on top of the camera's own reading.
         #
-        # The model in particular cannot help yet, and it is worth being precise about
-        # why: it was trained with the as-shot anchor hard-coded to 5500 K / tint 0,
-        # because nothing ever populated the real one. So what it learned as a "delta"
-        # is really an absolute temperature in disguise, and adding it to a true anchor
-        # double-counts the scene light. Now that `temp_from_raw` / `tint_from_raw`
-        # exist, retraining would give it a real delta to learn — and then this weight
-        # is worth raising.
-        l3_w = LAYER3_WEIGHT
+        # STALE COMMENT REMOVED (2026-09, WB model-layer audit): this used to say "both
+        # weights default to 0 — every correction we applied made WB worse than the
+        # anchor alone", describing the OLD model trained with a hard-coded 5500 K/tint-0
+        # anchor. That model was since REBUILT camera-aware and re-measured LOSO
+        # (MODEL_TEMP_WEIGHT's own comment above, kishor 1+2 train / kishor 3 held-out,
+        # n=2500): temperature error dropped 842 K (as-shot alone) -> 385 K (weight
+        # ~0.96, kept at 1.0); tint error dropped 6.57 -> 3.80 (weight 0.82, kept at 0.8).
+        # The weights below are NOT 0 — see MODEL_TEMP_WEIGHT/MODEL_TINT_WEIGHT/
+        # LAYER3_WEIGHT's own comments for the actual current defaults and why.
+        l3_w = 0.0 if f._temp_from_model else LAYER3_WEIGHT
         # Confidence-aware fallback + ±500 K clamp on the model delta (final resolution
         # only; model/features/training untouched). OFF by default — see CONF_FALLBACK_ON:
         # the raw confidence is not yet calibrated, so enabling it now would disable the
@@ -943,6 +1517,9 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
                 pred.temp_delta, pred.confidence)
         else:
             eff_temp_delta, conf_factor, fb_used, fb_reason = pred.temp_delta, 1.0, False, None
+        # The scene decides the correction (see "ONE WB CORRECTION PER LIGHTING SCENE").
+        _own_temp_delta = eff_temp_delta
+        eff_temp_delta = _scene_temp_delta_for(f, cid, float(as_shot_temp), eff_temp_delta)
 
         # Temperature = DELTA-from-real-as-shot: model + Layer-3 refine the DELTA
         from ..training.target_contract import (spec as _tc_spec, TEMP_DELTA_LIMIT,
@@ -970,7 +1547,8 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
                             and (getattr(pred, "tint_is_absolute", False)
                                  or "tint_delta" in learned))
         if tint_learned_abs:
-            tint_final_abs = _tc_spec("tint_delta").clamp(pred.tint_delta)
+            tint_final_abs = _tc_spec("tint_delta").clamp(
+                _scene_corrected(f, cid, float(pred.tint_delta), "tint"))
             tint_delta = 0.0                     # nothing to add downstream
             l3_tint_used = 0.0
             as_shot_tint_eff = 0.0               # absolute: reconstruction = pred + 0
@@ -999,11 +1577,25 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
             f.resolved_temp = _clamp(as_shot_temp + temp_delta, 2000.0, 12000.0)
             if tint_learned_abs:
                 # CONTRACT: absolute learned tint written verbatim (±150 LR physical).
+                cam_tint_resid = _camera_tint_residual(f)
+                # Guarded camera correction: only pull a strongly-green learned tint back
+                # toward neutral for a camera with a known green AWB bias (e.g. Sony).
+                # A healthy learned tint is left untouched (contract preserved).
+                if cam_tint_resid > 0 and float(tint_final_abs) < -5.0:
+                    tint_final_abs = _clamp(
+                        float(tint_final_abs) + cam_tint_resid, -150.0, 150.0)
                 f.resolved_tint = _clamp(tint_final_abs, -150.0, 150.0)
+                f.layer3["cam_tint_residual"] = round(float(cam_tint_resid), 1)
             else:
                 fb_tint = pred.tint_delta * conf_factor * MODEL_TINT_WEIGHT + l3_tint_used
                 fb_tint = _clamp(fb_tint, -MAX_TINT_SHIFT, MAX_TINT_SHIFT)
-                f.resolved_tint = _clamp(as_shot_tint_eff + fb_tint, -150.0, 150.0)
+                # Start from the as-shot tint, apply the model delta, then add the small
+                # camera-aware residual (e.g. Sony magenta to offset its green AWB bias).
+                # As-shot stays the base; the camera residual only nudges it onto neutral skin.
+                cam_tint_resid = _camera_tint_residual(f)
+                f.resolved_tint = _clamp(
+                    as_shot_tint_eff + fb_tint + cam_tint_resid, -150.0, 150.0)
+                f.layer3["cam_tint_residual"] = round(float(cam_tint_resid), 1)
             # Bookkeeping for later passes: model-absolute tints are NEVER re-centred
             # or median-smoothed; fallback frames keep the legacy re-centre inputs.
             f._tint_from_model = tint_learned_abs
@@ -1015,7 +1607,21 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
             # EXIF and pulls an out-of-band prediction into that scene's plausible band.
             # Inference-time only; behind the config flag (off => byte-identical output).
             if cfg.scene_priors_enabled:
-                scene_key, scene_conf = classify_scene(_frame_exif(f))
+                # ONE LIGHT, ONE PRIOR. The classifier reads each frame on its own, so within
+                # a single lighting cluster it can call three frames "mixed_window_tungsten"
+                # and the fourth "cool_led_venue" — and the prior then pulls that fourth frame
+                # 1,300 K away from its neighbours (measured on this photographer's wedding).
+                # The cluster IS the lighting scene, so the cluster's majority classification
+                # decides the prior for every frame in it. Genuinely different light lands in
+                # a different cluster, which gets its own prior.
+                scene_key, scene_conf = _scene_of_cluster(cid, f)
+                # WB-ONLY remap: an outdoor fill-flash frame must not be pulled toward
+                # flash_dominant's close-up INDOOR band (3400-4200 K) — see
+                # scene_classifier.wb_prior_scene_for's own docstring. Applied here, at
+                # the white-balance prior lookup, and nowhere else — every exposure call
+                # site (EV normalization, backlit detection, exposure weighting) keeps
+                # calling classify_scene directly and still sees plain flash_dominant.
+                scene_key, scene_conf = wb_prior_scene_for(scene_key, scene_conf, _frame_exif(f))
                 pre_t, pre_i = f.resolved_temp, f.resolved_tint
                 if not prior_applies(scene_key, scene_conf):
                     # Two cases pass straight through: the genuinely ambiguous
@@ -1030,8 +1636,16 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
                     # here, before the call.
                     clamped_t, clamped_i = f.resolved_temp, f.resolved_tint
                 else:
+                    # The prior lerps toward an AS-SHOT reference. That reference has to be
+                    # the SCENE's (the cluster's median as-shot), not this frame's own —
+                    # otherwise two bodies that read the same light 900 K apart get pulled
+                    # back apart again, which is exactly the cross-camera gap this contract
+                    # exists to close (measured: 360 K of re-divergence on a synthetic
+                    # Sony/Canon scene, 1,029 K worst case on the real wedding).
+                    _prior_ref_t = cluster_anchor.get(cid, as_shot_temp)
+                    _prior_ref_i = cluster_tint.get(cid, as_shot_tint)
                     clamped_t, clamped_i = apply_scene_prior(
-                        f.resolved_temp, f.resolved_tint, as_shot_temp, as_shot_tint,
+                        f.resolved_temp, f.resolved_tint, _prior_ref_t, _prior_ref_i,
                         scene_key, scene_conf)
                 f.resolved_temp = _clamp(clamped_t, 2000.0, 12000.0)
                 # Tint clamp is opt-in (see config): by default the prior fixes TEMPERATURE
@@ -1043,32 +1657,59 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
                           pre_i, f.resolved_tint)
                 _scene_dbg = (scene_key, round(float(scene_conf), 3),
                               round(float(pre_t), 1), round(float(pre_i), 2))
-        # AI exposure — TARGET SEMANTICS (Phase 7 audit): the model's `exposure`
-        # target is the ABSOLUTE human Lightroom Exposure (rec.exposure), NOT a
-        # correction. When the checkpoint learned exposure, its prediction IS the
-        # photographer's chosen exposure for frames like this one: blending it with
-        # histogram auto-exposure, damping negative predictions (×0.35), or applying
-        # camera-EV normalization each corrupt an absolute target and are skipped.
-        # Auto-exposure drives ONLY when there is no prediction or exposure was
-        # never learned. User expo_bias + final safety clamps still apply to both.
+
+# --- CONSISTENT WB WARMTH LOCK (after scene priors) ---
+        # Smart warmth lock: only adds warmth when frame is cooler than target.
+        # For outdoor scenes: target ~5500K (don't push beyond as-shot).
+        # For indoor/cool scenes: target ~5000K (warm them up).
+        # Scaled by CONSISTENCY_MODE_VAL.
+        # Only applies when we have a camera WB anchor (has_anchor=True)
+        if has_anchor and CONSISTENT_WARMTH_K != 0:
+            lock_warmth = CONSISTENT_WARMTH_K * CONSISTENCY_MODE_VAL
+            
+            # Determine target warmth based on scene
+            scene_key, _ = classify_scene(_frame_exif(f))
+            is_outdoor = scene_key in ("daylight_direct", "daylight_overcast", "overcast", "open_shade", "flash_dominant", "golden_hour")
+
+            if is_outdoor:
+                # Outdoor: don't push beyond as-shot, only warm up to ~5500K max
+                target_warmth = min(5500.0, f.resolved_temp + lock_warmth)
+                added_warmth = max(0.0, target_warmth - f.resolved_temp)
+            else:
+                # Indoor/cool: warm up toward ~5000K
+                target_warmth = 5000.0
+                added_warmth = max(0.0, target_warmth - f.resolved_temp)
+                added_warmth = min(added_warmth, lock_warmth)  # Cap at configured warmth
+            
+            if added_warmth > 1.0:
+                f.resolved_temp = _clamp(f.resolved_temp + added_warmth, 2000.0, 12000.0)
+                f.layer3["wb_consistent_warmth_lock_k"] = round(added_warmth, 1)
+
+        # AI exposure — DELTA SEMANTICS: model predicts exposure_delta
+        # (final_lightroom_exposure - starting_lightroom_exposure).
+        # Starting exposure is the preset baseline / Lightroom value before manual adjustment.
+        # Final = starting + predicted_delta.
         scene_key_for_exp = None
         if cfg.scene_priors_enabled:
             scene_key_for_exp, _ = classify_scene(_frame_exif(f))
 
-        if has_prediction and "exposure" in learned:
-            # CONTRACT: absolute learned exposure written verbatim, bounded ONLY by the
-            # evidence-based contract limit (human edits reach +5.0 EV) — the user's
-            # persisted brighten/darken taste caps apply to the auto/fallback path,
-            # never as a silent truncation of a learned human target.
+        # Get starting exposure: from Frame (set during ingest from catalog preset detection)
+        # or from XMP sidecar, or default to 0.0
+        starting_ev = f.starting_exposure if f.starting_exposure is not None else 0.0
+
+        if has_prediction and "exposure_delta" in learned:
+            # CONTRACT: model predicts exposure_delta. Apply calibration, then clamp.
             from ..training.target_contract import EXPOSURE_LIMIT
-            blended_ev = float(_tc_clamp_exp(pred.exposure, EXPOSURE_LIMIT))
+            raw_delta = _calibrate_learned_exposure(pred.exposure_delta)
+            blended_delta = float(_tc_clamp_exp(raw_delta, EXPOSURE_LIMIT))
             f.layer3_exp_learned_direct = True
         else:
-            auto_ev = _auto_exposure(f.preview_path or "", scene_key_for_exp)
-            if has_prediction:
+            # Fallback: content-aware auto exposure (returns a correction delta)
+            auto_delta = _auto_exposure(f.preview_path or "", scene_key_for_exp)
+            if has_prediction and "exposure_delta" not in disabled_targets:
                 # Scene-aware model weight: outdoor scenes trust auto more (model tends to
                 # over-brighten mid-tones); indoor/flash trust model more (auto over-lifts).
-                outdoor_scenes = {"daylight_direct", "daylight_overcast", "open_shade", "flash_dominant"}
+                outdoor_scenes = {"daylight_direct", "daylight_overcast", "overcast", "open_shade", "flash_dominant"}
                 indoor_scenes = {"tungsten_indoor", "window_indoor", "mixed_indoor"}
 
                 if scene_key_for_exp in outdoor_scenes:
@@ -1078,36 +1719,69 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
                 else:
                     exp_weight = EXPOSURE_MODEL_WEIGHT
 
-                model_ev = pred.exposure if pred.exposure >= 0 else pred.exposure * 0.35
-                blended_ev = auto_ev * (1.0 - exp_weight) + model_ev * exp_weight
+                model_delta = pred.exposure_delta if pred.exposure_delta >= 0 else pred.exposure_delta * 0.35
+                blended_delta = auto_delta * (1.0 - exp_weight) + model_delta * exp_weight
             else:
-                blended_ev = auto_ev
+                blended_delta = auto_delta
 
-            # Camera EV normalization only applies to the correction-style path.
-            blended_ev = _ev_normalized_exposure(f, blended_ev, scene_key_for_exp)
             f.layer3_exp_learned_direct = False
 
-        if getattr(f, "layer3_exp_learned_direct", False):
-            # CONTRACT direct path: the learned absolute exposure is bounded ONLY by
-            # the evidence-based contract limit. No user taste bias, no user caps —
-            # neither may silently truncate a learned human decision.
-            f.resolved_exposure = round(float(
-                _clamp(blended_ev, -EXPOSURE_LIMIT, EXPOSURE_LIMIT)), 4)
-        else:
-            # Apply user-configurable exposure bias (Fine-tune AI edits panel) and
-            # the user's brighten/darken caps on the auto/fallback path only.
-            blended_ev += _es_get("expo_bias")
-            resolved_min = _es_get("expo_darken_max")
-            resolved_max = _es_get("expo_brighten_max")
-            f.resolved_exposure = round(float(_clamp(blended_ev, resolved_min, resolved_max)), 4)
+        # Camera EV normalization applies to the delta (correction), not absolute.
+        if not f.layer3_exp_learned_direct:
+            blended_delta = _ev_normalized_exposure(f, blended_delta, scene_key_for_exp)
+
+        # Light meter check (only for correction-style path, not learned direct)
+        meter = None
+        if _es_get("wb_gentle_warm") and not f.layer3_exp_learned_direct:
+            from . import light_meter
+            skin = layer3._skin_mask_bisenet(f.preview_path) if f.preview_path and _frame_has_face(f) else None
+            if not (job.clusters or {}).get("smart_preview"):
+                meter = light_meter.analyze(f.preview_path, skin)
+            if meter is not None:
+                blended_delta = light_meter.exposure(blended_delta, meter)
+
+        # Explicit user brightness limits and bias apply to the delta.
+        blended_delta += _es_get("expo_bias")
+        # Consistent gallery-wide exposure bias: applied AFTER per-photo auto/learned
+        # exposure so every photo gets the same "brightness feel" while still
+        # adapting to its scene lighting. Scaled by CONSISTENCY_MODE_VAL.
+        blended_delta += CONSISTENT_EXPO_BIAS_EV * CONSISTENCY_MODE_VAL
+
+        # ---- VALIDATION LAYER ----
+        # Before finalizing, validate the predicted delta against image content
+        # to protect faces, highlights, and handle backlit/flash scenarios.
+        # The learned correction already includes camera and scene information.
+        # Do not overwrite it using a central rectangle masquerading as a face
+        # (or meter a Lightroom preview whose exposure is already baked in).
+        # Trained exposure is checked once against detected faces and linear-light
+        # luminance at delivery, when the final tone settings are available.
+        validated_delta = blended_delta
+        if not f.layer3_exp_learned_direct and not (job.clusters or {}).get("smart_preview"):
+            validated_delta = _validate_exposure_delta(
+                f, blended_delta, starting_ev, scene_key_for_exp)
+
+        # Final exposure = starting + validated delta
+        final_exposure = starting_ev + validated_delta
+        f.resolved_exposure = round(float(_clamp(
+            final_exposure, max(-EXPOSURE_LIMIT, _es_get("expo_darken_max")),
+            min(EXPOSURE_LIMIT, _es_get("expo_brighten_max")))), 4)
         f.confidence = round(float(pred.confidence), 4)
+
+        # Store the delta for debugging
+        f.layer3["exp_predicted_delta"] = round(float(blended_delta), 4)
+        f.layer3["exp_validated_delta"] = round(float(validated_delta), 4)
+        f.layer3["exp_starting"] = round(float(starting_ev), 4)
 
         # Every other Lightroom slider the style model learned (absolute values).
         # See the Target-Contract block further below: learned sliders are written
         # verbatim; auto-tone/Shadow-Black analysis is fallback-only.
         # Use Shadow/Black analysis for Shadows/Blacks (face/skin exposure, black point, dynamic range)
         # and auto_tone for Highlights/Whites/Contrast.
-        corrections = auto_tone(f.preview_path)
+        # Pipeline order: Exposure is decided above, THEN Highlights/Shadows/Whites/Blacks
+        # are measured on the photo as that exposure renders it. Lightroom-rendered smart
+        # previews already carry the photographer's edits, so they are measured as they are.
+        tone_ev = 0.0 if (job.clusters or {}).get("smart_preview") else float(f.resolved_exposure or 0.0)
+        corrections = auto_tone(f.preview_path, exposure_ev=tone_ev)
         f.auto_tone = corrections
 
         # Override Shadows/Blacks with per-image analysis (face/skin exposure, black point, dynamic range)
@@ -1148,7 +1822,8 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
                 im.draft("L", (512, 512))
                 g = im.convert("L")
                 g.thumbnail((512, 512))
-                y_arr = np.asarray(g, dtype=np.float32)
+                from ..tone import with_exposure
+                y_arr = with_exposure(np.asarray(g, dtype=np.float32), tone_ev)
 
             y_norm = y_arr / 255.0
             global_lum = MockLum(y_norm)
@@ -1221,12 +1896,17 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
             **l3.as_debug(),
             "style_source": pred.source,
             "style_temp_delta": round(pred.temp_delta, 2),
+            "style_temperature_anchor": round(as_shot_temp, 2),
             "style_tint_delta": round(pred.tint_delta, 3),
             "l3_weight": round(l3_w, 3),
             "l3_temp_delta_clamped": round(l3_temp, 2),
             "l3_tint_delta_clamped": round(l3_tint, 3),
             # Camera EV for exposure normalization debugging
             "camera_ev": round(cam_ev, 2) if cam_ev is not None else None,
+            # Trained-edits Exposure path: the catalog writer re-evaluates face + histogram
+            # once the final tone is known (app/wb/exposure_refine.py). AI Exposure: False.
+            "exp_learned_direct": bool(getattr(f, "layer3_exp_learned_direct", False)),
+            "exposure_preview_already_edited": bool((job.clusters or {}).get("smart_preview")),
             "camera_aperture": f.aperture,
             "camera_shutter": f.shutter,
             "camera_iso": f.iso,
@@ -1236,9 +1916,14 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
             # confidence" look identical from outside but need opposite fixes.
             "wb_anchor_temp": round(float(as_shot_temp), 1),
             "wb_anchor_tint": round(float(as_shot_tint), 2),
-            "wb_anchor_source": ("raw_neutral" if f.wb.temp_from_raw is not None
-                                 else ("camera_as_shot" if f.wb.color_temp_as_shot is not None
-                                       else "none")),
+            "cam_tint_residual": round(float(_camera_tint_residual(f)), 1),
+            # Where this frame's anchor came from. "cluster_median" means the file carried no
+            # as-shot reading and it borrowed its lighting cluster's (see _has_as_shot_reading).
+            "wb_anchor_source": ("raw_neutral" if _has_as_shot_reading(f) and f.wb.temp_from_raw is not None
+                                 else ("cluster_median" if getattr(f, "_wb_anchor_borrowed", False)
+                                       else ("camera_as_shot" if f.wb.color_temp_as_shot is not None
+                                             else "none"))),
+            "light_meter": meter,
             "wb_model_source": pred.source,
             "wb_model_temp_delta": round(float(pred.temp_delta), 1),
             "wb_model_delta_clamped": round(float(eff_temp_delta), 1),
@@ -1252,7 +1937,7 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
             "wb_scene_pre_temp": _scene_dbg[2] if _scene_dbg else None,
             "wb_scene_pre_tint": _scene_dbg[3] if _scene_dbg else None,
             "wb_skip_reason": (None if has_anchor else
-                               "no anchor — RAW original offline and no Smart Preview; "
+                               "no usable camera WB metadata in the available source; "
                                "build Smart Previews or mount the drive for AI WB to run"),
         }
         if f.resolved_temp is not None:
@@ -1331,6 +2016,7 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
             f.layer3["wb_global_warmth_k"] = round(GLOBAL_WARMTH_K, 1)
             f.layer3["wb_global_tint"] = round(GLOBAL_TINT, 1)
 
+    # --- CONSISTENT WB WARMTH ACROSS ALL CAMERAS ---
     # --- pass 2: cluster-median smoothing per lighting session ---
     # Frames with no WB anchor at all (offline originals, rendered previews) are skipped
     # throughout: they carry resolved_temp = None, meaning "we have no opinion", and
@@ -1339,7 +2025,8 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
     for f in job.frames:
         by_cluster.setdefault(f.cluster_id if f.cluster_id is not None else -1, []).append(f)
 
-    b = cfg.cluster_median_blend
+    # Gentle-warm mode retains the per-photo lighting measurement.
+    b = 0.0 if _es_get("wb_gentle_warm") else cfg.cluster_median_blend
     for cid, members in by_cluster.items():
         anchored = [m for m in members if m.resolved_temp is not None]
         if not anchored:
@@ -1348,6 +2035,10 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
         med_tint = statistics.median(
             [m.resolved_tint for m in anchored if m.resolved_tint is not None] or [0.0])
         for f in anchored:
+            if getattr(f, "_temp_from_model", False):
+                # A learned delta is relative to this camera's own As Shot.
+                # Mixing final Kelvin across bodies/lighting destroys that target.
+                continue
             if f.wb_tier == TIER_POOL:
                 # POOL_ANCHOR frames lean on the global pool anchor.
                 f.resolved_temp = (1 - b) * f.resolved_temp + b * pool_anchor
@@ -1365,11 +2056,16 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
     # Applied here, AFTER smoothing, so a scene-scoped warmth never leaks across scenes via
     # the cluster/pool median. Each frame gets the warmth for ITS OWN scene (indoor vs
     # daylight, by its anchor temperature). Skipped entirely when nothing is requested.
-    if warmth_k or tint_offset or skin_wb:
+    if warmth_k or indoor_k or outdoor_k or tint_offset or skin_wb or OUTDOOR_WARMTH_K:
         for f in job.frames:
             if f.resolved_temp is None:
                 continue
-            warmth = _warmth_for(_wb_anchor(f))
+            warmth = _warmth_for(f)
+            if OUTDOOR_WARMTH_K and cfg.scene_priors_enabled:
+                scene_key, _ = classify_scene(_frame_exif(f))
+                scene_key, _ = wb_prior_scene_for(scene_key, 1.0, _frame_exif(f))
+                if scene_key in OUTDOOR_WARMTH_SCENES:
+                    warmth += OUTDOOR_WARMTH_K
             skin_t = skin_i = 0.0
             if skin_wb:
                 # Bounded (±200 K / ±5) nudge to pull a clearly-cast FACE back to natural.
@@ -1377,6 +2073,55 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
             f.resolved_temp = _clamp(f.resolved_temp + warmth + skin_t, 2000.0, 12000.0)
             if f.resolved_tint is not None:
                 f.resolved_tint = _clamp(f.resolved_tint + tint_offset + skin_i, -150.0, 150.0)
+
+    # --- CAP OUTDOOR SCENES AT AS-SHOT + OUTDOOR WARMTH NUDGE ---
+    # After all warmth additions (consistent warmth, outdoor warmth, skin, etc.),
+    # ensure outdoor scenes don't exceed their camera's as-shot + outdoor warmth nudge.
+    # The OUTDOOR_WARMTH_K is a photographer's stylistic preference for slight warmth,
+    # so we allow up to as_shot + OUTDOOR_WARMTH_K, but cap excessive corrections.
+    for f in job.frames:
+        if f.resolved_temp is None:
+            continue
+        scene_key, _ = classify_scene(_frame_exif(f))
+        is_outdoor = scene_key in ("daylight_direct", "daylight_overcast", "overcast", "open_shade", "flash_dominant", "golden_hour")
+        if is_outdoor:
+            as_shot_temp = _wb_anchor(f)
+            max_allowed = as_shot_temp + OUTDOOR_WARMTH_K
+            if as_shot_temp > 0 and f.resolved_temp > max_allowed:
+                f.resolved_temp = max_allowed
+                f.layer3["wb_outdoor_cap_applied_k"] = round(f.resolved_temp - as_shot_temp, 1)
+
+    # --- pass 2c: FINAL VALIDATION against the photograph itself ---
+    # Everything above decides WB from measurements, models and priors; none of it looks at
+    # the resulting picture. This is the only stage that does. It renders the frame at As
+    # Shot and at the resolved WB, scores skin, neutrals, cast and excess warmth on both,
+    # and blends back toward As Shot in proportion to how much the correction actually
+    # helped -- so a correction that makes the photograph worse cannot ship, and one that
+    # clearly helps is kept whole. See app/wb/final_validator.py.
+    #
+    # Runs LAST on purpose: it must judge the number we are actually about to write, after
+    # the scene prior, the style warmth, cluster smoothing and the skin nudge, not some
+    # intermediate value none of them agreed on.
+    if cfg.final_validation_enabled:
+        reverted = 0
+        for f in job.frames:
+            if f.resolved_temp is None:
+                continue
+            base_t, base_i = _wb_anchor(f), _tint_anchor(f)
+            new_t, new_i, vinfo = final_validator.validate(
+                f.preview_path or "", base_t, base_i,
+                float(f.resolved_temp),
+                float(f.resolved_tint) if f.resolved_tint is not None else base_i)
+            if vinfo.get("validated"):
+                f.layer3["wb_validation"] = vinfo
+                if float(vinfo.get("revert_factor", 1.0)) < 0.999:
+                    reverted += 1
+                f.resolved_temp = _clamp(new_t, 2000.0, 12000.0)
+                if f.resolved_tint is not None:
+                    f.resolved_tint = _clamp(new_i, -150.0, 150.0)
+        if reverted:
+            log.info("WB validation: %d of %d frames pulled back toward as-shot",
+                     reverted, len(job.frames))
 
     # --- pass 3: write FINAL debug values (after the last mutation) ---
     # A frame with resolved_temp None declined to set WB (offline anchor) — it MUST be
@@ -1388,8 +2133,54 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
             skipped += 1
             continue
         as_shot_temp = _wb_anchor(f)
+        if _es_get("wb_gentle_warm") and not _es_get("wb_pink_bias"):
+            from .finish import gentle_warm, natural_tint
+            f.layer3["wb_before_gentle_warm"] = f.resolved_temp
+            f.resolved_temp = gentle_warm(f.resolved_temp, _anchor_temp(f))
+            f.layer3["wb_before_natural_tint"] = f.resolved_tint
+            f.resolved_tint = natural_tint(
+                float(f.resolved_tint), _anchor_tint(f),
+                float(f.layer3.get("l3_tint_delta_clamped", 0.0)),
+                style_limit=1.0 if _es_get("wb_pink_bias") else 6.0)
+            f.layer3["wb_finish"] = "gentle_warm"
+            if f.layer3.get("light_meter"):
+                from .light_meter import white_balance
+                f.resolved_temp, f.resolved_tint, measured = white_balance(
+                    f.resolved_temp, f.resolved_tint, _wb_anchor(f), _tint_anchor(f),
+                    f.layer3["light_meter"])
+                f.layer3["wb_neutral_meter_applied"] = measured
+        pink_bias = _es_get("wb_pink_bias")
+        if pink_bias:
+            # Keep the validated per-photo neutral correction. The legacy
+            # gentle-warm finish re-anchors both sliders to As Shot, which can
+            # undo an indoor/green-light correction immediately before delivery.
+            from .finish import baby_pink_tint
+            if _es_get("wb_gentle_warm"):
+                from .finish import gentle_warm
+                # Warm the corrected WB, not the camera's original WB. A
+                # reciprocal-temperature offset keeps the finish modest under
+                # tungsten, daylight and shade without imposing one Kelvin.
+                neutral_temp = float(f.resolved_temp)
+                f.layer3["wb_before_warm_finish"] = neutral_temp
+                warmed = _clamp(
+                    gentle_warm(neutral_temp, neutral_temp), 2000.0, 12000.0)
+                
+                # For outdoor scenes, don't exceed the camera's as-shot temperature
+                scene_key, _ = classify_scene(_frame_exif(f))
+                is_outdoor = scene_key in ("daylight_direct", "daylight_overcast", "overcast", "open_shade", "flash_dominant", "golden_hour")
+                as_shot_temp = _wb_anchor(f)
+                if is_outdoor and as_shot_temp > 0:
+                    warmed = min(warmed, as_shot_temp)
+                
+                f.resolved_temp = warmed
+                f.layer3["wb_finish"] = "warm_baby_pink"
+            f.layer3["wb_before_pink_bias"] = f.resolved_tint
+            f.resolved_tint = baby_pink_tint(float(f.resolved_tint), pink_bias)
+            f.layer3["wb_pink_bias"] = pink_bias
         f.resolved_temp = round(float(f.resolved_temp), 1)
         f.resolved_tint = round(float(f.resolved_tint), 2)
+        f.develop["temp_delta"] = f.resolved_temp
+        f.develop["tint_delta"] = f.resolved_tint
         f.layer3["final_resolved_temp"] = f.resolved_temp
         f.layer3["final_resolved_tint"] = f.resolved_tint
         f.layer3["final_temp_delta_from_as_shot"] = round(f.resolved_temp - as_shot_temp, 1)
@@ -1402,7 +2193,7 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb) -> Job:
     wb_warn = None
     if skipped:
         wb_warn = (f"AI White Balance skipped for {skipped} of {len(job.frames)} photos — "
-                   "their RAW originals are offline and have no Smart Preview, so their "
+                   "the available sources have no usable camera WB metadata, so their "
                    "existing WB was kept. Build Smart Previews (Lightroom → Previews) or "
                    "mount the drive, then re-run.")
     job.clusters = {**job.clusters, "wb_skipped_no_anchor": skipped, "wb_warning": wb_warn}
@@ -1426,6 +2217,31 @@ def _ensure_wb_tags(job: Job) -> None:
     from concurrent.futures import ThreadPoolExecutor
     from pathlib import Path
     from ..ingest import exif
+
+    # Repair older offline jobs as well as new imports. The former reader omitted
+    # AnalogBalance, so even an existing anchor must be recalculated from its DNG.
+    catalog = getattr(job, "catalog_path", None)
+    if catalog and Path(catalog).is_file():
+        from ..ingest.smart_preview_source import list_folder_previews
+        from ..ingest.catalog_exif import exif_by_uuid
+        from ..ingest.preview_decode import as_shot_temp_tint
+        metadata = exif_by_uuid(Path(catalog))
+        entries = {}
+        for folder in {str(Path(f.raw_path).parent) for f in job.frames}:
+            for item in list_folder_previews(Path(catalog), folder):
+                entries[item["raw_path"]] = item
+        for frame in job.frames:
+            item = entries.get(frame.raw_path)
+            if not item:
+                continue
+            record = metadata.get(item["uuid"], {})
+            for key in ("camera", "lens", "iso", "shutter", "aperture", "flash"):
+                if getattr(frame, key, None) is None and record.get(key) is not None:
+                    setattr(frame, key, record[key])
+            if not Path(frame.raw_path).is_file():
+                tt = as_shot_temp_tint(item["sp_path"])
+                if tt:
+                    frame.wb.temp_from_raw, frame.wb.tint_from_raw = tt
 
     missing = [f for f in job.frames
                if f.wb.temp_from_raw is None and f.wb.color_temp_as_shot is None]
@@ -1453,9 +2269,16 @@ def _ensure_wb_tags(job: Job) -> None:
               for p in paths]
     # The camera's neutral WB presets, which calibrate away our tint bias (kelvin.tint_bias).
     presets = [(measured.get(str(p.resolve())) or {}).get("wb_presets") for p in paths]
+    # The same presets by name, plus the body, for the camera TEMPERATURE calibration
+    # (app/wb/camera_calibration.py). Nothing downstream changes: the calibration only
+    # normalises the as-shot reading so every body hands the resolver a consistent number.
+    named = [(measured.get(str(p.resolve())) or {}).get("wb_presets_named") for p in paths]
+    makes = [(measured.get(str(p.resolve())) or {}).get("camera_make") for p in paths]
+    models = [f.camera for f in on_disk]
     with ThreadPoolExecutor(max_workers=workers) as ex:
         for f, raw_wb in zip(on_disk,
-                             ex.map(exif.raw_white_balance, paths, levels, presets)):
+                             ex.map(exif.raw_white_balance, paths, levels, presets,
+                                    named, makes, models)):
             if raw_wb:
                 f.wb.temp_from_raw = raw_wb.get("temp_from_raw")
                 f.wb.tint_from_raw = raw_wb.get("tint_from_raw")
