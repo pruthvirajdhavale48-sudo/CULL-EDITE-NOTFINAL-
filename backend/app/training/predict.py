@@ -80,7 +80,11 @@ def _load_v4():
 # V4, which defaults on): it must be explicitly enabled per catalog to A/B in the app, because it
 # runs two large ViTs per frame (much slower than V4's classical features). When on and a
 # checkpoint exists, it OVERRIDES temp/tint (taking precedence over V4). See wb-x10-beats-v4 /
-# wb-mired-rejected-v7: it beats V4 on median AND flattens the indoor/outdoor scene-flip.
+# wb-mired-rejected-v7: it beats V4 on median AND flattens the indoor/outdoor scene-flip IN
+# AGGREGATE across cameras — but a camera-isolated check on ILCE-7M4 alone (2026-09-20, partial
+# kishor-2-only sample, n=62 indoor) still showed a -814K signed indoor bias (sign_flip=True for
+# this camera specifically). Do not flip this default again without a full-pool, per-camera V7
+# check (needs the kishor-1 feature cache rebuilt; see reports/ for the partial run).
 def _wb_x10_enabled() -> bool:
     v = os.environ.get("CULLEDIT_WB_X10", "").strip().lower()
     return v in ("1", "true", "on", "yes")          # default OFF

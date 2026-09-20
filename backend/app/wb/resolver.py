@@ -41,8 +41,11 @@ from . import layer3
 from . import final_validator
 from .prior_clamp import apply_scene_prior
 from .wb_scene_priors import SKIN_COOL_OUTDOOR as _SKIN_COOL
-from .wb_scene_priors import prior_applies
-from .scene_classifier import classify_scene, wb_prior_scene_for
+from .wb_scene_priors import (prior_applies, EV_INDOOR_MAX, EV_OUTDOOR_MIN,
+                              INDOOR_TEMP_MIN_K, INDOOR_TEMP_MAX_K,
+                              OUTDOOR_TEMP_MIN_K, OUTDOOR_TEMP_MAX_K)
+from .scene_classifier import classify_scene, wb_prior_scene_for, _ev as _scene_ev, \
+    _flash_fired as _scene_flash_fired
 from ..edit_settings import get as _es_get
 
 
@@ -1559,16 +1562,52 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb, progress_cb=None) -> Job:
 
         f.wb_tier = tier
         _scene_dbg = None
+        _no_anchor_dbg = None
         if not has_anchor:
             # No camera neutral to anchor to — the originals are offline and we're reading
             # Lightroom's rendered previews, which carry no WB information at all.
             #
-            # Leave WB ALONE. The old code fell back to a flat 5500 K here, which is not a
-            # neutral default but a decision: it silently replaced the true white balance
-            # of every photo in the shoot with a guess. None means "we have no opinion",
-            # and the catalog write skips the WB keys entirely.
-            f.resolved_temp = None
-            f.resolved_tint = None
+            # There is still ONE thing to go on that does not need the RAW: the embedded
+            # preview pixels. `classify_scene` itself cannot run here — it requires the
+            # as-shot Kelvin reading, which is exactly what's missing (see
+            # scene_classifier._as_shot_k / FALLBACK_CONFIDENCE) — but EV (from
+            # aperture/shutter/ISO, already in EXIF the catalog carries regardless of RAW
+            # access) gives a coarse indoor/outdoor light-level bucket, and Layer 3's
+            # skin/gray-world measurement on the preview gives a real, photo-specific
+            # correction. Combined, that beats leaving the camera's raw "As Shot" reading
+            # untouched — which is what was silently happening before this fallback existed
+            # (see the RISHI & KHUSHI SHN06235 case: WhiteBalance stayed "As Shot" at the
+            # camera's own 4600 K/+14, an uncorrected tungsten-venue cast).
+            #
+            # Still deliberately conservative: an unclassifiable frame (ambiguous EV, no
+            # flash signal) keeps the old behaviour exactly — None, "we have no opinion" —
+            # rather than seed from a scene-blind flat 5500 K guess.
+            bucket = None
+            if _scene_flash_fired(_frame_exif(f)):
+                bucket = "indoor"          # flash_dominant reads warm indoors (wb_scene_priors)
+            else:
+                ev = _scene_ev(_frame_exif(f))
+                if ev is not None:
+                    if ev <= EV_INDOOR_MAX:
+                        bucket = "indoor"
+                    elif ev >= EV_OUTDOOR_MIN:
+                        bucket = "outdoor"
+            if bucket is None:
+                f.resolved_temp = None
+                f.resolved_tint = None
+            else:
+                lo, hi = ((INDOOR_TEMP_MIN_K, INDOOR_TEMP_MAX_K) if bucket == "indoor"
+                         else (OUTDOOR_TEMP_MIN_K, OUTDOOR_TEMP_MAX_K))
+                base_t = (lo + hi) / 2.0
+                skin = _skin_refine(f)
+                method = getattr(skin, "method", "none")
+                base_i = 0.0
+                if method != "none":
+                    base_t += float(skin.temp_delta)
+                    base_i += float(skin.tint_delta)
+                f.resolved_temp = _clamp(base_t, lo, hi)
+                f.resolved_tint = _clamp(base_i, -25.0, 25.0)
+                _no_anchor_dbg = {"bucket": bucket, "layer3_method": method, "band_k": [lo, hi]}
         else:
             # Resolve the NEUTRAL white balance only. The warmth + skin taste offsets are
             # applied later, in a final pass AFTER cluster smoothing — otherwise a warmed
@@ -1936,7 +1975,8 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb, progress_cb=None) -> Job:
             "wb_scene_confidence": _scene_dbg[1] if _scene_dbg else None,
             "wb_scene_pre_temp": _scene_dbg[2] if _scene_dbg else None,
             "wb_scene_pre_tint": _scene_dbg[3] if _scene_dbg else None,
-            "wb_skip_reason": (None if has_anchor else
+            "no_anchor_estimate": _no_anchor_dbg,
+            "wb_skip_reason": (None if (has_anchor or _no_anchor_dbg is not None) else
                                "no usable camera WB metadata in the available source; "
                                "build Smart Previews or mount the drive for AI WB to run"),
         }
