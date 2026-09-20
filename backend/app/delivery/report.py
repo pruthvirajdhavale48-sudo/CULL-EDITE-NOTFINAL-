@@ -46,6 +46,12 @@ def build_report(job: Job) -> dict:
         "source_folder": job.source_folder,
         "counts": job.clusters.get("cull_counts"),
         "lighting_clusters": job.clusters.get("count"),
+        # Step 9/transparency (resolver.py): how many frames AI White Balance declined to
+        # touch because the originals were offline (no camera-neutral reading available) —
+        # their existing "As Shot" WB was kept, not silently replaced with a guess. Surfaced
+        # here so a support ticket / this report shows it without needing the wb-debug API.
+        "wb_skipped_no_anchor": job.clusters.get("wb_skipped_no_anchor", 0),
+        "wb_warning": job.clusters.get("wb_warning"),
         "frames": frames,
     }
 

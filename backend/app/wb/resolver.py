@@ -41,11 +41,8 @@ from . import layer3
 from . import final_validator
 from .prior_clamp import apply_scene_prior
 from .wb_scene_priors import SKIN_COOL_OUTDOOR as _SKIN_COOL
-from .wb_scene_priors import (prior_applies, EV_INDOOR_MAX, EV_OUTDOOR_MIN,
-                              INDOOR_TEMP_MIN_K, INDOOR_TEMP_MAX_K,
-                              OUTDOOR_TEMP_MIN_K, OUTDOOR_TEMP_MAX_K)
-from .scene_classifier import classify_scene, wb_prior_scene_for, _ev as _scene_ev, \
-    _flash_fired as _scene_flash_fired
+from .wb_scene_priors import prior_applies
+from .scene_classifier import classify_scene, wb_prior_scene_for
 from ..edit_settings import get as _es_get
 
 
@@ -1562,52 +1559,36 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb, progress_cb=None) -> Job:
 
         f.wb_tier = tier
         _scene_dbg = None
-        _no_anchor_dbg = None
         if not has_anchor:
             # No camera neutral to anchor to — the originals are offline and we're reading
             # Lightroom's rendered previews, which carry no WB information at all.
             #
-            # There is still ONE thing to go on that does not need the RAW: the embedded
-            # preview pixels. `classify_scene` itself cannot run here — it requires the
-            # as-shot Kelvin reading, which is exactly what's missing (see
-            # scene_classifier._as_shot_k / FALLBACK_CONFIDENCE) — but EV (from
-            # aperture/shutter/ISO, already in EXIF the catalog carries regardless of RAW
-            # access) gives a coarse indoor/outdoor light-level bucket, and Layer 3's
-            # skin/gray-world measurement on the preview gives a real, photo-specific
-            # correction. Combined, that beats leaving the camera's raw "As Shot" reading
-            # untouched — which is what was silently happening before this fallback existed
-            # (see the RISHI & KHUSHI SHN06235 case: WhiteBalance stayed "As Shot" at the
-            # camera's own 4600 K/+14, an uncorrected tungsten-venue cast).
+            # REVERTED preview-only estimate (2026-09-20). An EV/flash-bucket + Layer 3
+            # estimate was tried here — see tools/validate_wb_no_anchor_fallback.py and
+            # test_wb_no_anchor_estimate_reverted.py for the full writeup — and measured
+            # against ~113 real photos (rawpy-verified as-shot ground truth, 4 camera
+            # bodies, no kishor data used): 20.4% of classifiable frames landed in the
+            # WRONG indoor/outdoor bucket (40% for one camera body), median |estimate -
+            # true as-shot| = 1325 K. The flash-fired heuristic in particular reproduces
+            # exactly the mistake wb_scene_priors.py's own docstring warns against
+            # ("an outdoor fill-flash frame must not be pulled toward flash_dominant's
+            # close-up INDOOR band") — outdoor/evening flash frames got shoved ~1700 K
+            # warm on real data. Checked against the exact RISHI & KHUSHI screenshot
+            # frames too: SHN06235 (the reported bug) has ambiguous EV and would not have
+            # been touched at all, while the other two Haldi frames would have been
+            # pulled ~1100-1700 K warm away from their as-shot values — the wrong
+            # direction. EV alone is a light-LEVEL signal, not a light-COLOR signal, and
+            # is not reliable enough to write a value a photographer will trust.
             #
-            # Still deliberately conservative: an unclassifiable frame (ambiguous EV, no
-            # flash signal) keeps the old behaviour exactly — None, "we have no opinion" —
-            # rather than seed from a scene-blind flat 5500 K guess.
-            bucket = None
-            if _scene_flash_fired(_frame_exif(f)):
-                bucket = "indoor"          # flash_dominant reads warm indoors (wb_scene_priors)
-            else:
-                ev = _scene_ev(_frame_exif(f))
-                if ev is not None:
-                    if ev <= EV_INDOOR_MAX:
-                        bucket = "indoor"
-                    elif ev >= EV_OUTDOOR_MIN:
-                        bucket = "outdoor"
-            if bucket is None:
-                f.resolved_temp = None
-                f.resolved_tint = None
-            else:
-                lo, hi = ((INDOOR_TEMP_MIN_K, INDOOR_TEMP_MAX_K) if bucket == "indoor"
-                         else (OUTDOOR_TEMP_MIN_K, OUTDOOR_TEMP_MAX_K))
-                base_t = (lo + hi) / 2.0
-                skin = _skin_refine(f)
-                method = getattr(skin, "method", "none")
-                base_i = 0.0
-                if method != "none":
-                    base_t += float(skin.temp_delta)
-                    base_i += float(skin.tint_delta)
-                f.resolved_temp = _clamp(base_t, lo, hi)
-                f.resolved_tint = _clamp(base_i, -25.0, 25.0)
-                _no_anchor_dbg = {"bucket": bucket, "layer3_method": method, "band_k": [lo, hi]}
+            # Leave WB ALONE. The old code fell back to a flat 5500 K here, which is not a
+            # neutral default but a decision: it silently replaced the true white balance
+            # of every photo in the shoot with a guess. None means "we have no opinion",
+            # and the catalog write skips the WB keys entirely. The existing
+            # `wb_skipped_no_anchor` / `wb_warning` mechanism (see the bottom of this
+            # function) already surfaces this to the photographer truthfully — "existing
+            # WB was kept" — which a written guess would have made false.
+            f.resolved_temp = None
+            f.resolved_tint = None
         else:
             # Resolve the NEUTRAL white balance only. The warmth + skin taste offsets are
             # applied later, in a final pass AFTER cluster smoothing — otherwise a warmed
@@ -1975,8 +1956,7 @@ def resolve_job(job: Job, cfg: WBConfig = SETTINGS.wb, progress_cb=None) -> Job:
             "wb_scene_confidence": _scene_dbg[1] if _scene_dbg else None,
             "wb_scene_pre_temp": _scene_dbg[2] if _scene_dbg else None,
             "wb_scene_pre_tint": _scene_dbg[3] if _scene_dbg else None,
-            "no_anchor_estimate": _no_anchor_dbg,
-            "wb_skip_reason": (None if (has_anchor or _no_anchor_dbg is not None) else
+            "wb_skip_reason": (None if has_anchor else
                                "no usable camera WB metadata in the available source; "
                                "build Smart Previews or mount the drive for AI WB to run"),
         }

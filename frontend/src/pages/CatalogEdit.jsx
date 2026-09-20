@@ -1,3 +1,6 @@
+import { learnedEditSelection } from "../lib/learnerEditPrefs.js";
+import { useAuthEmail } from "../auth/session.js";
+import { isAdminEmail } from "../lib/licenseClient.js";
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import k from "../theme/kit.module.css";
 import s from "./CatalogEdit.module.css";
@@ -5,6 +8,7 @@ import { api, dialogs } from "../api.js";
 import { IconArrowLeft, IconChevron, IconFolder, IconImage } from "../icons.jsx";
 import FiltersPanel from "../FiltersPanel.jsx";
 import { useTasks, etaOf, fmtDur } from "../TaskManager.jsx";
+import { useProgress } from "../lib/ProgressContext";
 
 // Collect all descendant folder paths (inclusive) of a node.
 function subtreePaths(node, out = []) {
@@ -19,7 +23,31 @@ function leafFolders(node, out = []) {
   return out;
 }
 
+/** What the LEARNER has contributed to each Trained-edits switch.
+ *
+ * Deliberately NOT the model's overall training history. This machine's model carries
+ * 153,201 photos across 11 catalogs trained in-app before the Learner existed; showing that
+ * here would credit the Learner with work it never did, and would read identically on all
+ * three switches even when only one was ever pushed. Zero is the honest answer until a push
+ * arrives, and it tells the photographer exactly what to do about it.
+ */
+function learnerTrainedLabel(link) {
+  if (!link) return "checking…";
+  const up = link.updating || {};
+  if (up.running) return `updating from Learner push… ${Math.round(Number(up.pct) || 0)}%`;
+  if (!link.installed) return "model not installed";
+  const st = link.stats || {};
+  const photos = Number(st.photos) || 0;
+  if (!photos) return "no Learner data yet — push from CULL&EDIT Agent";
+  const cats = Number(st.catalogs) || 0;
+  const from = cats ? ` from ${cats} catalog${cats === 1 ? "" : "s"}` : "";
+  const pushes = Number(st.pushes) || 0;
+  const pushed = pushes ? ` · ${pushes} push${pushes === 1 ? "" : "es"}` : "";
+  return `${photos.toLocaleString()} photos${from}${pushed}`;
+}
+
 export default function CatalogEdit({ root, tree, onBack, onReload }) {
+  const { show: showProgress, hide: hideProgress, complete, updateProgress, updateStatus, updatePhotos, updateTime, config } = useProgress();
   const [expanded, setExpanded] = useState(() => new Set([tree.path]));
   const [selected, setSelected] = useState(() => new Set());
   const [presets, setPresets] = useState([]);
@@ -33,10 +61,61 @@ export default function CatalogEdit({ root, tree, onBack, onReload }) {
   // the manifest records what was asked for). A toggle looks identical whether the model
   // knows anything or not, which is how "I trained 62,225 photos" and "nothing changed"
   // can both be true and invisible.
-  const [trained, setTrained] = useState(null);
-  useEffect(() => {
-    api.modelInfo().then(setTrained).catch(() => setTrained(null));
+  const [learnerLinks, setLearnerLinks] = useState(null);
+  // Training counts are admin-only (cullandedit@gmail.com); everyone else sees just the switches.
+  const isAdmin = isAdminEmail(useAuthEmail());
+  const [learnerBusy, setLearnerBusy] = useState(null);
+  const [learnerError, setLearnerError] = useState("");
+  const refreshLearnerLinks = useCallback(() => {
+    return api.learnerLinks().then(data => {
+      setLearnerLinks(prev => {
+        // Force new object reference to trigger re-render
+        if (!prev) return data;
+        // Deep compare to avoid unnecessary renders
+        const prevStr = JSON.stringify(prev);
+        const newStr = JSON.stringify(data);
+        return prevStr === newStr ? prev : data;
+      });
+      setLearnerError("");
+    }).catch(() => setLearnerError("Could not read local trained-model settings. Retry when the editing service is ready."));
   }, []);
+  const [trained, setTrained] = useState(null);
+  // LIVE trained data. The backend streams a snapshot as soon as this page opens and another
+  // the moment a Learner push is installed (or a switch/progress changes), so counts, the
+  // "installed" state and the ✓ trained tags update without reopening anything.
+  useEffect(() => {
+    refreshLearnerLinks();
+    api.modelInfo().then(setTrained).catch(() => setTrained(null));
+    let source = null;
+    let live = false;                      // true while the stream is connected
+    if (typeof EventSource !== "undefined") {
+      source = new EventSource(api.learnerLinkEventsUrl());
+      source.onopen = () => { live = true; };
+      source.onerror = () => { live = false; };   // EventSource reconnects on its own (1 s)
+      source.onmessage = event => {
+        try {
+          const snap = JSON.parse(event.data);
+          if (snap.links) {
+            setLearnerLinks(prev => (prev && JSON.stringify(prev) === JSON.stringify(snap.links)) ? prev : snap.links);
+            setLearnerError("");
+          }
+          if (snap.model_info !== undefined) setTrained(snap.model_info);
+        } catch { /* a malformed frame is ignored; the next one replaces it */ }
+      };
+    }
+    // Fallback while the stream is down (e.g. an older backend without it): the old 15 s poll.
+    const timer = setInterval(() => { if (!live) refreshLearnerLinks(); }, 15000);
+    return () => { clearInterval(timer); if (source) source.close(); };
+  }, [refreshLearnerLinks]);
+  async function changeLearnerLink(scope, enabled) {
+    setLearnerBusy(scope);
+    try {
+      const result = await api.setLearnerLink(scope, enabled);
+      setLearnerLinks(current => ({ ...current, [scope]: result.link }));
+      setLearnerError("");
+    } catch (error) { setLearnerError("Could not save the trained-model switch: " + error.message); }
+    finally { setLearnerBusy(null); }
+  }
 
   const [prefs, setPrefs] = useState({
     aiProfile: true, profileId: "", colorProfile: "Adobe Standard", wb: true,
@@ -79,6 +158,53 @@ export default function CatalogEdit({ root, tree, onBack, onReload }) {
   useEffect(() => { liveTask.current = running && !running.finished ? running.id : null; },
             [running]);
   useEffect(() => () => { if (liveTask.current) tasks.minimize(liveTask.current); }, []);
+
+  // Update progress modal from running task
+  useEffect(() => {
+    const task = tasks?.tasks?.find((x) => x.id === myTask);
+    if (task && task.total && task.total > 0) {
+      const pct = Math.round((task.done / task.total) * 100);
+      updateProgress(pct);
+      if (task.msg) {
+        updateStatus(task.msg);
+      }
+      // Update photos processed and time remaining.
+      //
+      // task.done is a fractional VIRTUAL progress value (TaskManager blends multiple
+      // stages/folders with weights — see its `show(...)` calls), not a literal photo
+      // count; rounding it here is what stopped the modal showing "136.35 / 478"
+      // (TaskManager's own dock view already rounds the same field: `Math.round(t.done)`
+      // at TaskManager.jsx's task-row render).
+      if (task.done !== undefined) {
+        updatePhotos(Math.round(task.done), task.total);
+      }
+      // `task.eta` was never a real field — no code anywhere sets it, so this branch
+      // never ran and the modal stayed on its initial "Calculating..." forever. The
+      // actual ETA logic already exists (etaOf/fmtDur, the same functions TaskManager's
+      // own dock view uses); reuse it here instead of a field that was never populated.
+      const remaining = etaOf(task);
+      updateTime(remaining != null ? `${fmtDur(remaining)} left` : "Calculating...");
+    }
+    // Mark as complete when the task finishes
+    if (task && task.finished && !task.minimized) {
+      const failed = !!(task.fatal || task.errors?.length);
+      // Non-fatal: AI White Balance skipped some frames (originals offline, no camera
+      // anchor) and truthfully kept their existing WB. Surfaced alongside "complete" so
+      // it isn't mistaken for "WB was corrected" — appended, not swapped in, so a
+      // successful edit still reads as successful.
+      const warningText = !failed && task.warnings?.length ? task.warnings.join(" ") : "";
+      complete({
+        failed,
+        statusText: failed ? task.errors.join("; ")
+                   : warningText ? `✓ Edits complete — ⚠ ${warningText}`
+                   : "✓ Edits complete",
+        photosProcessed: task.catalogWritten || task.delivered || 0,
+        totalPhotos: task.total,
+        timeRemaining: "0s left",
+        quality: "High quality",
+      });
+    }
+  }, [tasks?.tasks, myTask, config?.totalPhotos, updateProgress, updateStatus, updatePhotos, updateTime, complete]);
 
   useEffect(() => { api.listPresets("user").then(setPresets).catch(() => setPresets([])); }, []);
   useEffect(() => { api.models().then(setModels).catch(() => setModels(null)); }, []);
@@ -195,9 +321,10 @@ export default function CatalogEdit({ root, tree, onBack, onReload }) {
   async function runEdits() {
     const leaves = selectedLeaves.length ? selectedLeaves : allLeaves;
     if (!leaves.length) return;
+    const use = learnedEditSelection(prefs, learnerLinks);
     const groups = ["tone", "presence", "color"];
-    if (prefs.exposure) groups.push("exposure");
-    if (prefs.wb) groups.push("wb");
+    if (use.exposure) groups.push("exposure");
+    if (use.wb) groups.push("wb");
     // Crop group is needed for EITHER feature — they're independent.
     if (prefs.cropping || prefs.straighten) groups.push("crop");
     const opts = {
@@ -207,18 +334,19 @@ export default function CatalogEdit({ root, tree, onBack, onReload }) {
       straighten: prefs.straighten,
       // WB taste knobs — read at WB-resolve time (TaskManager passes `wb` to resolveWb),
       // separate from the delivery options. Independent warmth for indoor vs daylight.
-      wb: prefs.wb ? {
+      wb: {
+        learned_scopes: use.learned,
         wb_warmth_indoor: prefs.wbWarmthIndoor,
         wb_warmth_outdoor: prefs.wbWarmthOutdoor,
         wb_tint: prefs.wbTint,
         wb_skin: prefs.wbSkin,
         adaptive_tint: prefs.wbAdaptiveTint,
-      } : {},
+      },
       highlight_recovery: prefs.highlightRecovery,
       crop_ratio: prefs.cropping ? prefs.cropRatio : "Default",
       crop_strength: prefs.cropStrength,
       preset_id: prefs.profileId || null,
-      ai_profile: prefs.aiProfile,
+      ai_profile: use.basic,
       color_profile: prefs.colorProfile,
       hide_history: prefs.hideHistory,
       masking: prefs.masking,
@@ -258,6 +386,17 @@ export default function CatalogEdit({ root, tree, onBack, onReload }) {
       const shared = segs[0][i - 1];
       return shared ? `${shared} · ${leaves.length} folders` : `${leaves.length} folders`;
     })();
+
+    // Show the new progress modal
+    showProgress({
+      progress: 0,
+      statusText: `Editing ${label}...`,
+      photosProcessed: 0,
+      totalPhotos: willEdit,
+      timeRemaining: "Calculating...",
+      quality: "High quality",
+      catalogPath: root,
+    });
 
     // Returns the id right away; the run itself continues in the task manager.
     const tid = tasks.startEdit({
@@ -339,6 +478,37 @@ export default function CatalogEdit({ root, tree, onBack, onReload }) {
         {/* RIGHT: edit preferences */}
         <div className={s.right}>
           <div className={s.rTitle}>Edit Preferences</div>
+
+          <div className={s.learnerPanel}>
+            <div className={s.fieldLabel} style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between'}}>
+              <span>Trained edits</span>
+              <button 
+                type="button" 
+                onClick={refreshLearnerLinks}
+                disabled={learnerBusy}
+                style={{fontSize: 11, padding: '2px 8px', opacity: 0.7}}
+                title="Refresh trained data counts"
+              >
+                ↻ Refresh
+              </button>
+            </div>
+            {[["white_balance", "White Balance"], ["exposure", "Exposure"], ["basic", "Basic Settings"]].map(([scope, label]) => (
+              <div className={s.toggleRow} key={scope}>
+                <span className={s.toggleLabel} id={`learner-${scope}`}>{label}
+                  {isAdmin && <small className={s.profileHint}> — {learnerTrainedLabel(learnerLinks?.[scope])}</small>}
+                </span>
+                <Toggle on={!!learnerLinks?.[scope]?.enabled}
+                  labelId={`learner-${scope}`}
+                  disabled={!learnerLinks || learnerBusy === scope}
+                  onChange={value => changeLearnerLink(scope, value)} />
+              </div>
+            ))}
+            <div className={s.profileHint}>Apply your learned edits to each photo. White balance keeps each camera’s own reference; exposure is checked with the final tone settings to protect faces and highlights. Training is stored in CULL&EDIT, so Learner can stay closed. These switches are independent of the AI controls below.</div>
+            {learnerError && <div role="status" className={s.profileHint}>
+              {learnerError} <button type="button" onClick={refreshLearnerLinks}>Retry</button>
+            </div>}
+          </div>
+
 
           <div className={s.field}>
             <div className={s.toggleRow}>
@@ -591,113 +761,6 @@ export default function CatalogEdit({ root, tree, onBack, onReload }) {
           {running ? "Editing…" : `Edit ${willEdit.toLocaleString()} Photos`}
         </button>
       </div>
-
-      {(showOverlay || counting) && (
-        <div className={s.overlay}>
-          <div className={s.progCard}>
-            {counting && !running ? (
-              <div className={s.progTitle}>Counting photos that match your filters…</div>
-            ) : !running.finished ? (
-              (() => {
-                const R = 26, C = 2 * Math.PI * R;
-                const pct = running.total ? Math.round(running.done / running.total * 100) : 0;
-                const indet = !running.total;
-                return (
-                  <div className={s.editProg}>
-                    <div className={`${s.editRing} ${indet ? s.editRingSpin : ""}`}>
-                      <svg viewBox="0 0 64 64" className={s.editRingSvg}>
-                        <defs>
-                          <linearGradient id="editGrad" x1="0" y1="0" x2="1" y2="1">
-                            <stop offset="0%" stopColor="var(--accent)" />
-                            <stop offset="100%" stopColor="color-mix(in oklab, var(--accent) 55%, #fff)" />
-                          </linearGradient>
-                        </defs>
-                        <circle className={s.editRingBg} cx="32" cy="32" r={R} />
-                        <circle className={s.editRingFg} cx="32" cy="32" r={R}
-                          strokeDasharray={indet ? `${C * 0.28} ${C}` : C}
-                          strokeDashoffset={indet ? 0 : C * (1 - pct / 100)} />
-                      </svg>
-                      <span className={s.editRingPct}>
-                        {indet ? <span className={s.editRingDot} /> : `${pct}%`}
-                      </span>
-                    </div>
-                    <div className={s.editTitle}>Editing photos</div>
-                    <div className={s.editBar}>
-                      <div className={`${s.editBarFill} ${indet ? s.editBarIndet : ""}`}
-                        style={indet ? undefined : { width: `${pct}%` }} />
-                    </div>
-                    <div className={s.progMsg}>
-                      {running.total
-                        ? `${Math.round(running.done).toLocaleString()} / ${running.total.toLocaleString()}`
-                        : "starting…"}
-                      {etaOf(running) != null && <> · <b className={s.eta}>{fmtDur(etaOf(running))} left</b></>}
-                      {running.msg ? ` · ${running.msg}` : ""}
-                    </div>
-                    <button className={`${k.btn} ${k.btnGhost}`}
-                      onClick={() => tasks.minimize(running.id)}
-                      title="Keep editing in the background">Minimize</button>
-                    <div className={s.editHint}>Minimize to keep working while it runs.</div>
-                  </div>
-                );
-              })()
-            ) : (
-              <>
-                <div className={s.progTitle}>{running.delivered > 0 ? "✓ Edits written" : "No edits written"}</div>
-                <div className={s.doneSummary}>
-                  {running.catalogWritten > 0 &&
-                    `${running.catalogWritten} photo${running.catalogWritten !== 1 ? "s" : ""} edited directly in your catalog.`}
-                  {running.sidecars > 0 &&
-                    `${running.catalogWritten > 0 ? " " : ""}${running.sidecars} XMP sidecar${running.sidecars !== 1 ? "s" : ""} written next to your RAW files.`}
-                  {running.delivered === 0 && "No edits were written — see reasons below."}
-                </div>
-                {running.errors?.length > 0 && (
-                  <div className={s.doneErrors}>
-                    {running.errors.length} issue(s):
-                    <ul>{running.errors.slice(0, 6).map((e, i) => <li key={i}>{e}</li>)}</ul>
-                  </div>
-                )}
-                {running.delivered > 0 && (
-                  <div className={s.lrNote}>
-                    {running.catalogWritten > 0 ? (
-                      <>
-                        <b>Ready in Lightroom:</b> edits are in the catalog — just open it (Develop shows
-                        the settings applied). If grid thumbnails still look flat, that's Lightroom's
-                        cached previews: select all → <b>Library ▸ Previews ▸ Build Standard-Sized
-                        Previews</b> to refresh them.
-                      </>
-                    ) : running.wroteCatalog ? (
-                      <>
-                        <b>Catalog not updated.</b> If Lightroom was open, close it and run again — the
-                        catalog is locked while LrC is running. Sidecars are still written as a fallback.
-                      </>
-                    ) : (
-                      <>
-                        <b>Show them in Lightroom:</b> these photos are already in your catalog, so LrC won't
-                        refresh automatically. Select them → <b>Metadata ▸ Read Metadata from File</b>
-                        &nbsp;(or re-import the folder fresh).
-                      </>
-                    )}
-                  </div>
-                )}
-                <div className={s.doneActions}>
-                  {running.delivered > 0 && (
-                    <>
-                      <button className={`${k.btn} ${k.btnGold}`} onClick={async () => {
-                        const cat = /\.lrcat$/i.test(root || "") ? root : null;
-                        const r = await dialogs.openLightroom(cat);
-                        if (!r.ok) alert(r.error || "Could not open Lightroom. Is it installed?");
-                      }}>Open Lightroom</button>
-                      <button className={`${k.btn} ${k.btnGhost}`}
-                        onClick={() => dialogs.revealFolder(running.folder)}>Reveal Folder</button>
-                    </>
-                  )}
-                  <button className={`${k.btn} ${k.btnGhost}`} onClick={() => { tasks.close(running.id); setMyTask(null); }}>Done</button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -731,7 +794,7 @@ function TreeNode({ node, depth, expanded, selected, onToggleExpand, onToggleSel
   );
 }
 
-function Toggle({ on, disabled, onChange }) {
+function Toggle({ on, disabled, onChange, labelId }) {
   return (
     <label className={k.switch} style={disabled ? { opacity: 0.4 } : undefined}>
       <input type="checkbox" checked={on} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />

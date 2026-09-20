@@ -1,3 +1,4 @@
+import { readJobWithRetry, startWbAndConfirm } from "./lib/jobPolling.js";
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import s from "./TaskManager.module.css";
 import { api } from "./api.js";
@@ -75,7 +76,7 @@ export function TasksProvider({ children }) {
     let stop = false;
     const tick = async () => {
       try {
-        const all = await api.listJobs();
+        const all = await api.listJobs({ running: true, light: true });
         if (!stop) setJobs(all.filter((j) => j.running && j.kind !== "edit"));
       } catch { /* offline — dock just shows local tasks */ }
       if (!stop) setTimeout(tick, 2500);
@@ -109,7 +110,13 @@ export function TasksProvider({ children }) {
     const run = async () => {
     let doneFrames = 0, delivered = 0, catalogWritten = 0;
     const errors = [];
-    const READ_W = 0.45, APPLY_W = 0.55;
+    // Non-fatal, unlike `errors` — resolver.py sets this when AI White Balance declined
+    // to touch frames whose RAW originals are offline (no camera-neutral reading), and
+    // truthfully kept their existing "As Shot" WB. Surfaced so the photographer doesn't
+    // mistake "edit completed" for "WB was corrected" (see resolver.py's own comment on
+    // `wb_warning`: this is the exact confusion behind a prior support incident).
+    const warnings = [];
+    const READ_W = 0.45, WB_W = 0.30, APPLY_W = 0.25;
     const show = (done, msg) => patch(id, { done, msg });
 
     try {
@@ -136,30 +143,45 @@ export function TasksProvider({ children }) {
         let ok = true, tries = 0;
         for (;;) {
           await new Promise((r) => setTimeout(r, 500));
-          const info = await api.getJob(job.id);
+          const info = await readJobWithRetry(() => api.getJob(job.id),
+              () => patch(id, { msg: "Reconnecting to editing service… Your job may still be running." }));
           const st = info.progress?.stage;
           if (info.errors?.length) { errors.push(`${leaf.name}: ${info.errors[0]}`); ok = false; break; }
-          if (st === "ingest" && info.progress.total) {
-            show(doneFrames + n * READ_W * (info.progress.done / info.progress.total),
+          if (["ingest", "ingesting"].includes(st) && info.progress.total) {
+            show(doneFrames + n * READ_W * ((info.progress.processed ?? info.progress.done ?? 0) / info.progress.total),
                  `Reading ${leaf.name}…`);
           }
-          if (st === "done") break;
+          if (st === "done" && !info.running) break;
+          if (!info.running) throw new Error("Import was interrupted. Start the edit again.");
           if (++tries > 2000) { errors.push(`${leaf.name}: timed out`); ok = false; break; }
         }
 
         if (ok) {
           show(doneFrames + n * READ_W, `Applying edits to ${leaf.name}…`);
-          await api.resolveWb(job.id, opts?.wb ?? {});
-          await api.startDeliver(job.id, null, { groups, ...opts });
+          await startWbAndConfirm(() => api.startEdit(job.id, { groups, ...opts }),
+            () => api.getJob(job.id), () => patch(id, { msg: "Checking whether editing started…" }));
           for (;;) {
             await new Promise((r) => setTimeout(r, 350));
-            const info = await api.getJob(job.id);
+            const info = await readJobWithRetry(() => api.getJob(job.id),
+              () => patch(id, { msg: "Reconnecting to editing service… Your job may still be running." }));
             const st = info.progress?.stage;
-            if (info.errors?.length) { errors.push(`${leaf.name}: ${info.errors[0]}`); break; }
-            if (st === "deliver" && info.progress.total) {
-              show(doneFrames + n * (READ_W + APPLY_W * ((info.progress.done || 0) / info.progress.total)),
+            if (info.errors?.length) {
+              delivered += info.clusters?.delivered || 0;
+              if (info.clusters?.catalog?.ok) catalogWritten += info.clusters.catalog.updated || 0;
+              errors.push(`${leaf.name}: ${info.errors.join("; ")}`);
+              break;
+            }
+            if (info.progress?.current_label) patch(id, { msg: info.progress.current_label });
+            if (["wb", "wb_features"].includes(st)) {
+              const pr = info.progress;
+              show(doneFrames + n * (READ_W + WB_W * (pr.total ? (st === "wb" ? .5 + .5 * (pr.processed ?? 0) / pr.total : .5 * (pr.processed ?? 0) / pr.total) : 0)),
+                   pr.current_label || `Adjusting ${leaf.name}…`);
+            }
+            if (["deliver", "delivering"].includes(st) && info.progress.total) {
+              show(doneFrames + n * (READ_W + WB_W + APPLY_W * ((info.progress.processed ?? info.progress.done ?? 0) / info.progress.total)),
                    `Applying edits to ${leaf.name}…`);
             }
+            if (st !== "delivered" && !info.running) throw new Error("Editing was interrupted. Start the edit again.");
             if (st === "delivered") {
               delivered += info.progress.delivered || info.clusters?.delivered || 0;
               const cat = info.progress.catalog || info.clusters?.catalog;
@@ -167,6 +189,7 @@ export function TasksProvider({ children }) {
                 if (cat.ok) catalogWritten += cat.updated || 0;
                 else errors.push(`Catalog: ${cat.error || "write failed"}`);
               }
+              if (info.clusters?.wb_warning) warnings.push(`${leaf.name}: ${info.clusters.wb_warning}`);
               break;
             }
           }
@@ -179,10 +202,10 @@ export function TasksProvider({ children }) {
       // even though the photographer had deliberately minimized it to keep working. If
       // they minimized it, it stays a dock card (which updates to "done"); if they
       // didn't, the overlay is already showing and now shows the completion summary.
-      patch(id, { done: total, finished: true, delivered, catalogWritten, errors,
+      patch(id, { done: total, finished: true, delivered, catalogWritten, errors, warnings,
                   msg: "Done" });
     } catch (e) {
-      patch(id, { finished: true, fatal: true, errors: [...errors, String(e.message)] });
+      patch(id, { finished: true, fatal: true, delivered, catalogWritten, errors: [...errors, String(e.message)], warnings });
     }
     };
 
@@ -253,7 +276,8 @@ function TaskDock({ tasks, jobs, onRestore, onClose }) {
             <div className={s.cardMsg}>
               {t.finished
                 ? <>Edited <b>{(t.catalogWritten || t.delivered || 0).toLocaleString()}</b> photos
-                    {t.errors?.length ? ` · ${t.errors.length} issue(s)` : ""}</>
+                    {t.errors?.length ? ` · ${t.errors.length} issue(s)` : ""}
+                    {!t.errors?.length && t.warnings?.length ? ` · ⚠ ${t.warnings.length} notice(s)` : ""}</>
                 : <>{Math.round(t.done).toLocaleString()}/{t.total.toLocaleString()}
                     {etaOf(t) != null && <span className={s.eta}> · {fmtDur(etaOf(t))} left</span>}
                   </>}
