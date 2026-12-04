@@ -1,5 +1,15 @@
 # CullAndEdit — PHOTO · CULL · EDIT
 
+## Per-photo Basic Settings
+
+In Edit, open a Lightroom catalog folder and select a photo. The catalog photo dialog
+shows Contrast, Highlights, Shadows, Whites, and Blacks when the photo has recorded
+starting values. Move the controls for an approximate live preview, then choose
+**Apply Basic Settings to Lightroom** to save the exact values. **Open image enhancement
+reference** shows a separate tone treatment from the optional Learner image library;
+it is visual guidance and does not invent slider values or train the Basic Tone model.
+Close Lightroom Classic before writing to its catalog.
+
 Fully local, offline-first AI photo culling & editing pipeline for professional
 wedding/portrait photographers. Culling (Aftershoot-equivalent) + personalized
 editing profiles (Imagen-AI-equivalent), with **zero cloud dependency**. Learns a
@@ -41,13 +51,28 @@ models/              Local model weights (git-ignored; never fetched at runtime)
 Lightroom Classic does **not** re-read sidecars for already-cataloged photos.
 Sidecars must exist **before** the fresh import of a job. See Module 6.
 
-## Running the backend
+## Running the app
+
+Run `npm start` from the repository root. Electron starts the interface and its local Python
+backend together; no separate backend or dashboard terminal is needed. The backend binds to
+loopback, and photo analysis runs on the machine. Install or bundle model weights before taking
+the workstation offline.
 
 ```bash
-cd backend
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --host 127.0.0.1 --port 8765
+npm run install:frontend   # one-time setup
+npm start
 ```
 
 The service logs the selected ONNX execution provider at startup.
+
+After culling, results are written to the source Lightroom catalog (or as XMP sidecars
+for folder-only jobs) and stay in the local job for review. AI recommendations are stored
+separately from photographer decisions. Set `CULLEDIT_WRITE_CULL=0` to disable automatic
+catalog/sidecar writing; the review screen can still send a saved cull to Lightroom.
+
+**Export hardlink folders…** creates `KEEP`, `REVIEW`, and `REJECT`
+folders at a chosen destination. Each photo is a filesystem hardlink to its original, so
+the export uses no second copy of the image data. Choose a destination outside the source
+shoot and on the same volume; the exporter refuses to overwrite conflicting files and
+never changes the originals.
+# CULL-EDITE-NOTFINAL-
