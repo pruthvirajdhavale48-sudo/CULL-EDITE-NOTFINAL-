@@ -1,0 +1,732 @@
+[
+  {
+    "filename": "SAJ69729.CR3",
+    "camera_make": "Canon",
+    "camera_model": "Unknown",
+    "lens_model": "RF70-200mm F2.8 L IS USM",
+    "raw_width": 5568,
+    "raw_height": 3708,
+    "visible_width": 5496,
+    "visible_height": 3670,
+    "bit_depth": 14,
+    "black_level_per_channel": [
+      512.0,
+      512.0,
+      512.0,
+      512.0
+    ],
+    "white_level": 16383.0,
+    "camera_wb_rggb": [
+      1949.0,
+      1024.0,
+      1563.0,
+      1024.0
+    ],
+    "daylight_wb_rggb": [
+      1.9846421480178833,
+      0.9376637935638428,
+      1.3421849012374878,
+      0.0
+    ],
+    "rgb_xyz_matrix": [
+      [
+        0.8292999863624573,
+        -0.16110000014305115,
+        -0.11320000141859055
+      ],
+      [
+        -0.47589999437332153,
+        1.2711000442504883,
+        0.22750000655651093
+      ],
+      [
+        -0.10130000114440918,
+        0.24150000512599945,
+        0.5508999824523926
+      ]
+    ],
+    "rgb_xyz_matrix_shape": "(4, 3)",
+    "linear_raw_r_mean": 13640.6767578125,
+    "linear_raw_g_mean": 19872.564453125,
+    "linear_raw_b_mean": 13923.923828125,
+    "linear_raw_r_p99": 65535.0,
+    "linear_raw_g_p99": 65535.0,
+    "linear_raw_b_p99": 65535.0,
+    "norm_r_mean": 0.45982885360717773,
+    "norm_g_mean": 0.6360872387886047,
+    "norm_b_mean": 0.4937688708305359,
+    "norm_r_p99": 1.0,
+    "norm_g_p99": 1.0,
+    "norm_b_p99": 1.0,
+    "wb_corrected_r_mean": 0.8752015829086304,
+    "wb_corrected_g_mean": 0.6360872387886047,
+    "wb_corrected_b_mean": 0.7536725997924805,
+    "xyz_r_mean": 0.5380151867866516,
+    "xyz_g_mean": 0.5634827017784119,
+    "xyz_b_mean": 0.48015540838241577,
+    "chrom_x": 0.2895233631134033,
+    "chrom_y": 0.40960410237312317,
+    "chrom_z": 0.3008712828159332,
+    "cct_k": 6945.403332152426,
+    "duv": 206.9529973080209,
+    "lightroom_temp": 6945.403332152426,
+    "lightroom_tint": 150.0
+  },
+  {
+    "filename": "SAJ69073.CR3",
+    "camera_make": "Canon",
+    "camera_model": "Unknown",
+    "lens_model": "RF70-200mm F2.8 L IS USM",
+    "raw_width": 5568,
+    "raw_height": 3708,
+    "visible_width": 5496,
+    "visible_height": 3670,
+    "bit_depth": 14,
+    "black_level_per_channel": [
+      512.0,
+      512.0,
+      512.0,
+      512.0
+    ],
+    "white_level": 16383.0,
+    "camera_wb_rggb": [
+      1949.0,
+      1024.0,
+      1563.0,
+      1024.0
+    ],
+    "daylight_wb_rggb": [
+      1.9846421480178833,
+      0.9376637935638428,
+      1.3421849012374878,
+      0.0
+    ],
+    "rgb_xyz_matrix": [
+      [
+        0.8292999863624573,
+        -0.16110000014305115,
+        -0.11320000141859055
+      ],
+      [
+        -0.47589999437332153,
+        1.2711000442504883,
+        0.22750000655651093
+      ],
+      [
+        -0.10130000114440918,
+        0.24150000512599945,
+        0.5508999824523926
+      ]
+    ],
+    "rgb_xyz_matrix_shape": "(4, 3)",
+    "linear_raw_r_mean": 27135.859375,
+    "linear_raw_g_mean": 45277.12109375,
+    "linear_raw_b_mean": 33521.5234375,
+    "linear_raw_r_p99": 65530.0,
+    "linear_raw_g_p99": 65535.0,
+    "linear_raw_b_p99": 65530.0,
+    "norm_r_mean": 0.887285053730011,
+    "norm_g_mean": 0.9432173371315002,
+    "norm_b_mean": 0.8996667265892029,
+    "norm_r_p99": 1.0,
+    "norm_g_p99": 1.0,
+    "norm_b_p99": 1.0,
+    "wb_corrected_r_mean": 1.6887879371643066,
+    "wb_corrected_g_mean": 0.9432173371315002,
+    "wb_corrected_b_mean": 1.3732218742370605,
+    "xyz_r_mean": 1.0931105613708496,
+    "xyz_g_mean": 0.707637369632721,
+    "xyz_b_mean": 0.8132206797599792,
+    "chrom_x": 0.41453224420547485,
+    "chrom_y": 0.27929848432540894,
+    "chrom_z": 0.3061688542366028,
+    "cct_k": 2000.0,
+    "duv": 103.62054632148443,
+    "lightroom_temp": 2000.0,
+    "lightroom_tint": 103.62054632148443
+  },
+  {
+    "filename": "SAJ69715.CR3",
+    "camera_make": "Canon",
+    "camera_model": "Unknown",
+    "lens_model": "RF70-200mm F2.8 L IS USM",
+    "raw_width": 5568,
+    "raw_height": 3708,
+    "visible_width": 5496,
+    "visible_height": 3670,
+    "bit_depth": 14,
+    "black_level_per_channel": [
+      512.0,
+      512.0,
+      512.0,
+      512.0
+    ],
+    "white_level": 16383.0,
+    "camera_wb_rggb": [
+      1949.0,
+      1024.0,
+      1563.0,
+      1024.0
+    ],
+    "daylight_wb_rggb": [
+      1.9846421480178833,
+      0.9376637935638428,
+      1.3421849012374878,
+      0.0
+    ],
+    "rgb_xyz_matrix": [
+      [
+        0.8292999863624573,
+        -0.16110000014305115,
+        -0.11320000141859055
+      ],
+      [
+        -0.47589999437332153,
+        1.2711000442504883,
+        0.22750000655651093
+      ],
+      [
+        -0.10130000114440918,
+        0.24150000512599945,
+        0.5508999824523926
+      ]
+    ],
+    "rgb_xyz_matrix_shape": "(4, 3)",
+    "linear_raw_r_mean": 13428.0966796875,
+    "linear_raw_g_mean": 20141.59375,
+    "linear_raw_b_mean": 13646.611328125,
+    "linear_raw_r_p99": 65535.0,
+    "linear_raw_g_p99": 65535.0,
+    "linear_raw_b_p99": 65535.0,
+    "norm_r_mean": 0.49679723381996155,
+    "norm_g_mean": 0.6675271391868591,
+    "norm_b_mean": 0.5205724835395813,
+    "norm_r_p99": 1.0,
+    "norm_g_p99": 1.0,
+    "norm_b_p99": 1.0,
+    "wb_corrected_r_mean": 0.9455642700195312,
+    "wb_corrected_g_mean": 0.6675271391868591,
+    "wb_corrected_b_mean": 0.7945848107337952,
+    "xyz_r_mean": 0.5866707563400269,
+    "xyz_g_mean": 0.5792677402496338,
+    "xyz_b_mean": 0.5031589269638062,
+    "chrom_x": 0.29858049750328064,
+    "chrom_y": 0.4019913375377655,
+    "chrom_z": 0.2994270324707031,
+    "cct_k": 6660.993376082486,
+    "duv": 201.79870695383826,
+    "lightroom_temp": 6660.993376082486,
+    "lightroom_tint": 150.0
+  },
+  {
+    "filename": "SAJ60057.CR3",
+    "camera_make": "Canon",
+    "camera_model": "Unknown",
+    "lens_model": "RF70-200mm F2.8 L IS USM",
+    "raw_width": 5568,
+    "raw_height": 3708,
+    "visible_width": 5496,
+    "visible_height": 3670,
+    "bit_depth": 14,
+    "black_level_per_channel": [
+      512.0,
+      512.0,
+      512.0,
+      512.0
+    ],
+    "white_level": 16383.0,
+    "camera_wb_rggb": [
+      1949.0,
+      1024.0,
+      1563.0,
+      1024.0
+    ],
+    "daylight_wb_rggb": [
+      1.9846421480178833,
+      0.9376637935638428,
+      1.3421849012374878,
+      0.0
+    ],
+    "rgb_xyz_matrix": [
+      [
+        0.8292999863624573,
+        -0.16110000014305115,
+        -0.11320000141859055
+      ],
+      [
+        -0.47589999437332153,
+        1.2711000442504883,
+        0.22750000655651093
+      ],
+      [
+        -0.10130000114440918,
+        0.24150000512599945,
+        0.5508999824523926
+      ]
+    ],
+    "rgb_xyz_matrix_shape": "(4, 3)",
+    "linear_raw_r_mean": 43561.16796875,
+    "linear_raw_g_mean": 44636.37109375,
+    "linear_raw_b_mean": 43962.3671875,
+    "linear_raw_r_p99": 65530.0,
+    "linear_raw_g_p99": 65530.0,
+    "linear_raw_b_p99": 65530.0,
+    "norm_r_mean": 0.7139212489128113,
+    "norm_g_mean": 0.7443683743476868,
+    "norm_b_mean": 0.7066210508346558,
+    "norm_r_p99": 1.0,
+    "norm_g_p99": 1.0,
+    "norm_b_p99": 1.0,
+    "wb_corrected_r_mean": 1.3588207960128784,
+    "wb_corrected_g_mean": 0.7443683743476868,
+    "wb_corrected_b_mean": 1.0785632133483887,
+    "xyz_r_mean": 0.8848589658737183,
+    "xyz_g_mean": 0.5448768138885498,
+    "xyz_b_mean": 0.6362968683242798,
+    "chrom_x": 0.40601131319999695,
+    "chrom_y": 0.300447553396225,
+    "chrom_z": 0.2935401499271393,
+    "cct_k": 2463.7170530758167,
+    "duv": 123.3800698039455,
+    "lightroom_temp": 2463.7170530758167,
+    "lightroom_tint": 123.3800698039455
+  },
+  {
+    "filename": "SAJ69701.CR3",
+    "camera_make": "Canon",
+    "camera_model": "Unknown",
+    "lens_model": "RF70-200mm F2.8 L IS USM",
+    "raw_width": 5568,
+    "raw_height": 3708,
+    "visible_width": 5496,
+    "visible_height": 3670,
+    "bit_depth": 14,
+    "black_level_per_channel": [
+      512.0,
+      512.0,
+      512.0,
+      512.0
+    ],
+    "white_level": 16383.0,
+    "camera_wb_rggb": [
+      1949.0,
+      1024.0,
+      1563.0,
+      1024.0
+    ],
+    "daylight_wb_rggb": [
+      1.9846421480178833,
+      0.9376637935638428,
+      1.3421849012374878,
+      0.0
+    ],
+    "rgb_xyz_matrix": [
+      [
+        0.8292999863624573,
+        -0.16110000014305115,
+        -0.11320000141859055
+      ],
+      [
+        -0.47589999437332153,
+        1.2711000442504883,
+        0.22750000655651093
+      ],
+      [
+        -0.10130000114440918,
+        0.24150000512599945,
+        0.5508999824523926
+      ]
+    ],
+    "rgb_xyz_matrix_shape": "(4, 3)",
+    "linear_raw_r_mean": 11239.9912109375,
+    "linear_raw_g_mean": 22901.99609375,
+    "linear_raw_b_mean": 16283.091796875,
+    "linear_raw_r_p99": 47965.0,
+    "linear_raw_g_p99": 65530.0,
+    "linear_raw_b_p99": 58682.0,
+    "norm_r_mean": 0.600132167339325,
+    "norm_g_mean": 0.7990186214447021,
+    "norm_b_mean": 0.7329356074333191,
+    "norm_r_p99": 1.0,
+    "norm_g_p99": 1.0,
+    "norm_b_p99": 1.0,
+    "wb_corrected_r_mean": 1.14224374294281,
+    "wb_corrected_g_mean": 0.7990186214447021,
+    "wb_corrected_b_mean": 1.1187288761138916,
+    "xyz_r_mean": 0.6919006109237671,
+    "xyz_g_mean": 0.7265496253967285,
+    "xyz_b_mean": 0.6935614347457886,
+    "chrom_x": 0.2666862905025482,
+    "chrom_y": 0.41102033853530884,
+    "chrom_z": 0.3124055564403534,
+    "cct_k": 7806.49420143166,
+    "duv": 201.79280359895185,
+    "lightroom_temp": 7806.49420143166,
+    "lightroom_tint": 150.0
+  },
+  {
+    "filename": "SAJ60043.CR3",
+    "camera_make": "Canon",
+    "camera_model": "Unknown",
+    "lens_model": "RF70-200mm F2.8 L IS USM",
+    "raw_width": 5568,
+    "raw_height": 3708,
+    "visible_width": 5496,
+    "visible_height": 3670,
+    "bit_depth": 14,
+    "black_level_per_channel": [
+      512.0,
+      512.0,
+      512.0,
+      512.0
+    ],
+    "white_level": 16383.0,
+    "camera_wb_rggb": [
+      1949.0,
+      1024.0,
+      1563.0,
+      1024.0
+    ],
+    "daylight_wb_rggb": [
+      1.9846421480178833,
+      0.9376637935638428,
+      1.3421849012374878,
+      0.0
+    ],
+    "rgb_xyz_matrix": [
+      [
+        0.8292999863624573,
+        -0.16110000014305115,
+        -0.11320000141859055
+      ],
+      [
+        -0.47589999437332153,
+        1.2711000442504883,
+        0.22750000655651093
+      ],
+      [
+        -0.10130000114440918,
+        0.24150000512599945,
+        0.5508999824523926
+      ]
+    ],
+    "rgb_xyz_matrix_shape": "(4, 3)",
+    "linear_raw_r_mean": 18603.171875,
+    "linear_raw_g_mean": 34689.91015625,
+    "linear_raw_b_mean": 24636.326171875,
+    "linear_raw_r_p99": 65530.0,
+    "linear_raw_g_p99": 65530.0,
+    "linear_raw_b_p99": 65530.0,
+    "norm_r_mean": 0.8177504539489746,
+    "norm_g_mean": 0.8744181394577026,
+    "norm_b_mean": 0.8522899150848389,
+    "norm_r_p99": 1.0,
+    "norm_g_p99": 1.0,
+    "norm_b_p99": 1.0,
+    "wb_corrected_r_mean": 1.5564409494400024,
+    "wb_corrected_g_mean": 0.8744181394577026,
+    "wb_corrected_b_mean": 1.3009072542190552,
+    "xyz_r_mean": 1.0026249885559082,
+    "xyz_g_mean": 0.6667190194129944,
+    "xyz_b_mean": 0.7701743841171265,
+    "chrom_x": 0.40697118639945984,
+    "chrom_y": 0.28773149847984314,
+    "chrom_z": 0.3052966296672821,
+    "cct_k": 2230.0009941180715,
+    "duv": 110.82360859003518,
+    "lightroom_temp": 2230.0009941180715,
+    "lightroom_tint": 110.82360859003518
+  },
+  {
+    "filename": "SAJ69067.CR3",
+    "camera_make": "Canon",
+    "camera_model": "Unknown",
+    "lens_model": "RF70-200mm F2.8 L IS USM",
+    "raw_width": 5568,
+    "raw_height": 3708,
+    "visible_width": 5496,
+    "visible_height": 3670,
+    "bit_depth": 14,
+    "black_level_per_channel": [
+      512.0,
+      512.0,
+      512.0,
+      512.0
+    ],
+    "white_level": 16383.0,
+    "camera_wb_rggb": [
+      1949.0,
+      1024.0,
+      1563.0,
+      1024.0
+    ],
+    "daylight_wb_rggb": [
+      1.9846421480178833,
+      0.9376637935638428,
+      1.3421849012374878,
+      0.0
+    ],
+    "rgb_xyz_matrix": [
+      [
+        0.8292999863624573,
+        -0.16110000014305115,
+        -0.11320000141859055
+      ],
+      [
+        -0.47589999437332153,
+        1.2711000442504883,
+        0.22750000655651093
+      ],
+      [
+        -0.10130000114440918,
+        0.24150000512599945,
+        0.5508999824523926
+      ]
+    ],
+    "rgb_xyz_matrix_shape": "(4, 3)",
+    "linear_raw_r_mean": 22232.98828125,
+    "linear_raw_g_mean": 34398.1875,
+    "linear_raw_b_mean": 26522.890625,
+    "linear_raw_r_p99": 65530.0,
+    "linear_raw_g_p99": 65530.0,
+    "linear_raw_b_p99": 65530.0,
+    "norm_r_mean": 0.6453862190246582,
+    "norm_g_mean": 0.6833502650260925,
+    "norm_b_mean": 0.6217836141586304,
+    "norm_r_p99": 1.0,
+    "norm_g_p99": 1.0,
+    "norm_b_p99": 1.0,
+    "wb_corrected_r_mean": 1.2283767461776733,
+    "wb_corrected_g_mean": 0.6833502650260925,
+    "wb_corrected_b_mean": 0.9490700960159302,
+    "xyz_r_mean": 0.8011701703071594,
+    "xyz_g_mean": 0.499935507774353,
+    "xyz_b_mean": 0.563437283039093,
+    "chrom_x": 0.3868807852268219,
+    "chrom_y": 0.3279704451560974,
+    "chrom_z": 0.28514644503593445,
+    "cct_k": 3385.82173295834,
+    "duv": 147.55726742583036,
+    "lightroom_temp": 3385.82173295834,
+    "lightroom_tint": 147.55726742583036
+  },
+  {
+    "filename": "SAJ69932.CR3",
+    "camera_make": "Canon",
+    "camera_model": "Unknown",
+    "lens_model": "RF70-200mm F2.8 L IS USM",
+    "raw_width": 5568,
+    "raw_height": 3708,
+    "visible_width": 5496,
+    "visible_height": 3670,
+    "bit_depth": 14,
+    "black_level_per_channel": [
+      512.0,
+      512.0,
+      512.0,
+      512.0
+    ],
+    "white_level": 16383.0,
+    "camera_wb_rggb": [
+      1949.0,
+      1024.0,
+      1563.0,
+      1024.0
+    ],
+    "daylight_wb_rggb": [
+      1.9846421480178833,
+      0.9376637935638428,
+      1.3421849012374878,
+      0.0
+    ],
+    "rgb_xyz_matrix": [
+      [
+        0.8292999863624573,
+        -0.16110000014305115,
+        -0.11320000141859055
+      ],
+      [
+        -0.47589999437332153,
+        1.2711000442504883,
+        0.22750000655651093
+      ],
+      [
+        -0.10130000114440918,
+        0.24150000512599945,
+        0.5508999824523926
+      ]
+    ],
+    "rgb_xyz_matrix_shape": "(4, 3)",
+    "linear_raw_r_mean": 17506.927734375,
+    "linear_raw_g_mean": 24926.716796875,
+    "linear_raw_b_mean": 17976.6171875,
+    "linear_raw_r_p99": 65535.0,
+    "linear_raw_g_p99": 65535.0,
+    "linear_raw_b_p99": 65535.0,
+    "norm_r_mean": 0.5731971859931946,
+    "norm_g_mean": 0.6911148428916931,
+    "norm_b_mean": 0.5815172791481018,
+    "norm_r_p99": 1.0,
+    "norm_g_p99": 1.0,
+    "norm_b_p99": 1.0,
+    "wb_corrected_r_mean": 1.0909777879714966,
+    "wb_corrected_g_mean": 0.6911148428916931,
+    "wb_corrected_b_mean": 0.8876089453697205,
+    "xyz_r_mean": 0.6929318904876709,
+    "xyz_g_mean": 0.5612107515335083,
+    "xyz_b_mean": 0.545371949672699,
+    "chrom_x": 0.3192918598651886,
+    "chrom_y": 0.3820055425167084,
+    "chrom_z": 0.2987010180950165,
+    "cct_k": 5977.1840144455155,
+    "duv": 187.12363470995572,
+    "lightroom_temp": 5977.1840144455155,
+    "lightroom_tint": 150.0
+  },
+  {
+    "filename": "SAJ69926.CR3",
+    "camera_make": "Canon",
+    "camera_model": "Unknown",
+    "lens_model": "RF70-200mm F2.8 L IS USM",
+    "raw_width": 5568,
+    "raw_height": 3708,
+    "visible_width": 5496,
+    "visible_height": 3670,
+    "bit_depth": 14,
+    "black_level_per_channel": [
+      512.0,
+      512.0,
+      512.0,
+      512.0
+    ],
+    "white_level": 16383.0,
+    "camera_wb_rggb": [
+      1949.0,
+      1024.0,
+      1563.0,
+      1024.0
+    ],
+    "daylight_wb_rggb": [
+      1.9846421480178833,
+      0.9376637935638428,
+      1.3421849012374878,
+      0.0
+    ],
+    "rgb_xyz_matrix": [
+      [
+        0.8292999863624573,
+        -0.16110000014305115,
+        -0.11320000141859055
+      ],
+      [
+        -0.47589999437332153,
+        1.2711000442504883,
+        0.22750000655651093
+      ],
+      [
+        -0.10130000114440918,
+        0.24150000512599945,
+        0.5508999824523926
+      ]
+    ],
+    "rgb_xyz_matrix_shape": "(4, 3)",
+    "linear_raw_r_mean": 13872.353515625,
+    "linear_raw_g_mean": 20258.763671875,
+    "linear_raw_b_mean": 13184.7744140625,
+    "linear_raw_r_p99": 65535.0,
+    "linear_raw_g_p99": 65535.0,
+    "linear_raw_b_p99": 65535.0,
+    "norm_r_mean": 0.5436187386512756,
+    "norm_g_mean": 0.6674616932868958,
+    "norm_b_mean": 0.5215699076652527,
+    "norm_r_p99": 1.0,
+    "norm_g_p99": 1.0,
+    "norm_b_p99": 1.0,
+    "wb_corrected_r_mean": 1.0346806049346924,
+    "wb_corrected_g_mean": 0.6674616932868958,
+    "wb_corrected_b_mean": 0.7961072325706482,
+    "xyz_r_mean": 0.6604131460189819,
+    "xyz_g_mean": 0.5371204614639282,
+    "xyz_b_mean": 0.49495431780815125,
+    "chrom_x": 0.3255748152732849,
+    "chrom_y": 0.3868848979473114,
+    "chrom_z": 0.2875380218029022,
+    "cct_k": 5741.966837402029,
+    "duv": 193.5300166970191,
+    "lightroom_temp": 5741.966837402029,
+    "lightroom_tint": 150.0
+  },
+  {
+    "filename": "SAJ69098.CR3",
+    "camera_make": "Canon",
+    "camera_model": "Unknown",
+    "lens_model": "RF70-200mm F2.8 L IS USM",
+    "raw_width": 5568,
+    "raw_height": 3708,
+    "visible_width": 5496,
+    "visible_height": 3670,
+    "bit_depth": 14,
+    "black_level_per_channel": [
+      512.0,
+      512.0,
+      512.0,
+      512.0
+    ],
+    "white_level": 16383.0,
+    "camera_wb_rggb": [
+      1949.0,
+      1024.0,
+      1563.0,
+      1024.0
+    ],
+    "daylight_wb_rggb": [
+      1.9846421480178833,
+      0.9376637935638428,
+      1.3421849012374878,
+      0.0
+    ],
+    "rgb_xyz_matrix": [
+      [
+        0.8292999863624573,
+        -0.16110000014305115,
+        -0.11320000141859055
+      ],
+      [
+        -0.47589999437332153,
+        1.2711000442504883,
+        0.22750000655651093
+      ],
+      [
+        -0.10130000114440918,
+        0.24150000512599945,
+        0.5508999824523926
+      ]
+    ],
+    "rgb_xyz_matrix_shape": "(4, 3)",
+    "linear_raw_r_mean": 21502.46484375,
+    "linear_raw_g_mean": 36307.08203125,
+    "linear_raw_b_mean": 26927.45703125,
+    "linear_raw_r_p99": 65530.0,
+    "linear_raw_g_p99": 65530.0,
+    "linear_raw_b_p99": 65530.0,
+    "norm_r_mean": 0.8185798525810242,
+    "norm_g_mean": 0.9259057641029358,
+    "norm_b_mean": 0.8660243153572083,
+    "norm_r_p99": 1.0,
+    "norm_g_p99": 1.0,
+    "norm_b_p99": 1.0,
+    "wb_corrected_r_mean": 1.5580196380615234,
+    "wb_corrected_g_mean": 0.9259057641029358,
+    "wb_corrected_b_mean": 1.3218711614608765,
+    "xyz_r_mean": 0.9932663440704346,
+    "xyz_g_mean": 0.7361829876899719,
+    "xyz_b_mean": 0.7939977049827576,
+    "chrom_x": 0.38551411032676697,
+    "chrom_y": 0.30614173412323,
+    "chrom_z": 0.30834266543388367,
+    "cct_k": 3143.665810812023,
+    "duv": 125.47736400404975,
+    "lightroom_temp": 3143.665810812023,
+    "lightroom_tint": 125.47736400404975
+  }
+]

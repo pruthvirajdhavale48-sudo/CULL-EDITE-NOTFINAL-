@@ -1,0 +1,118 @@
+THIRD-PARTY NOTICES FOR CULLANDEDIT AI CROP ENGINE
+==================================================
+
+This document lists third-party components integrated into CullAndEdit's AI Crop Engine
+and their respective licenses.
+
+---
+
+1. CACNet (Composition-Aware Cropping Network)
+----------------------------------------------
+Source: https://github.com/zakaria-narjis/ai-photo-cropper
+Files: backend/app/crop/cacnet.py (reimplementation), models/crop/cacnet/best-FLMS_iou.pth
+
+License Status: UNCLEAR
+- The ai-photo-cropper repository contains NO LICENSE file
+- No license header in source files
+- CACNet architecture is from: "FLMS: A Flickr Landscape Photo Composition Dataset" (ACM MM 2014)
+- Weights trained on FLMS dataset (see below)
+
+COMMERCIAL USE RISK: HIGH
+Without an explicit license from the ai-photo-cropper author, commercial redistribution
+of the CACNet weights may not be permitted. Contact the author (zakaria-narjis) for
+clarification before shipping in a commercial product.
+
+RECOMMENDATION: Use only the CACNet architecture (reimplemented in cacnet.py) with
+independently trained weights, or obtain explicit permission from the author.
+
+---
+
+2. VGG16 Backbone (torchvision)
+-------------------------------
+Source: torchvision.models.vgg16
+License: BSD-3-Clause (via PyTorch/torchvision)
+Copyright (c) Soumith Chintala, PyTorch contributors
+
+Redistribution permitted with attribution. The BSD-3-Clause license allows commercial use.
+
+---
+
+3. FLMS Dataset (Flickr Landscape Photo Composition)
+----------------------------------------------------
+Source: http://fangchen.org/proj_page/FLMS_mm14/FLMS_mm14.html
+Paper: "FLMS: A Flickr Landscape Photo Composition Dataset" (ACM MM 2014)
+Authors: Fangchen Feng, et al.
+
+License Status: RESEARCH ONLY
+- Dataset collected from Flickr (CC-licensed photos)
+- Standard academic dataset license: non-commercial research use only
+- Flickr photos retain their original CC licenses (various)
+- Models trained on FLMS inherit dataset restrictions
+
+COMMERCIAL USE RISK: HIGH
+The FLMS dataset is for academic research. Commercial use of models trained on FLMS
+requires verifying each source image's license or obtaining a commercial license.
+
+---
+
+4. einops
+---------
+Source: https://github.com/arogozhnikov/einops
+License: MIT
+Copyright (c) 2020 Alex Rogozhnikov
+
+Permitted for commercial use with attribution.
+
+---
+
+5. Existing CullAndEdit Dependencies (unchanged)
+------------------------------------------------
+- onnxruntime: MIT
+- opencv-python: Apache-2.0
+- numpy: BSD-3-Clause
+- torch/torchvision: BSD-3-Clause
+- rtmlib (RTMPose): Apache-2.0
+- MediaPipe: Apache-2.0
+- MODNet: MIT (https://github.com/ZHKKKe/MODNet)
+
+---
+
+6. Components NOT Integrated (Per Requirements)
+-----------------------------------------------
+The following components from ai-photo-cropper were EXPLICITLY NOT integrated:
+- YOLOv5 (GPL-3.0 - viral copyleft, incompatible with proprietary software)
+- CLIP (MIT, but YOLOv5 dependency makes query-crop GPL-3.0)
+- Streamlit (Apache-2.0, web framework not needed)
+- FastAPI (MIT, web framework not needed)
+- Docker (Apache-2.0, containerization not needed)
+
+Rationale: Requirements specify local-only, no HTTP server, no web frontend.
+YOLOv5's GPL-3.0 license would require open-sourcing the entire application.
+
+---
+
+SUMMARY FOR LEGAL REVIEW
+------------------------
+| Component        | License        | Commercial OK? | Action Required              |
+|------------------|----------------|----------------|------------------------------|
+| CACNet code      | None declared  | UNKNOWN        | Contact author or retrain    |
+| CACNet weights   | FLMS-derived   | LIKELY NO      | Retrain on licensed data     |
+| VGG16 (torchvision)| BSD-3-Clause  | YES            | Include attribution          |
+| einops           | MIT            | YES            | Include attribution          |
+| YOLOv5           | GPL-3.0        | NO (viral)     | NOT INTEGRATED               |
+| CLIP             | MIT            | YES            | NOT INTEGRATED (depends on YOLOv5) |
+
+RECOMMENDED PATH FOR PRODUCTION:
+1. Retrain CACNet architecture on a commercially-licensed composition dataset
+2. Or obtain written permission from zakaria-narjis for commercial use of weights
+3. Keep architecture reimplementation (cacnet.py) - it's original code
+4. Document the license gap in any compliance audit
+
+---
+Generated: 2026-08-21
+C5 (Cross-Camera Convolutional Color Constancy)
+Copyright 2021 Google LLC. Licensed under Apache License 2.0.
+Source: https://github.com/mahmoudnafifi/C5
+Vendored project: backend/third_party/C5 (commit dca92361d43c8e737697fb27ac6eb9aa5d640bc4).
+The network FFT calls were updated for modern PyTorch and the histogram
+size comparison was corrected. See backend/third_party/C5/LICENSE.

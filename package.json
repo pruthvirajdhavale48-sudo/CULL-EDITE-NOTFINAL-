@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@better-auth/infra": "^0.3.7",
+    "@openrouter/agent": "^0.11.0",
     "better-auth": "^1.6.25",
     "mysql2": "^3.23.2"
   }
